@@ -29,7 +29,7 @@ interface ChannelDao {
     suspend fun allChannels(): List<ChannelEntity>
 
     /** Lightweight projection for the in-memory, accent-insensitive search index. */
-    @Query("SELECT id, name, type FROM channels ORDER BY sortIndex ASC")
+    @Query("SELECT id, name, type, groupTitle FROM channels ORDER BY sortIndex ASC")
     suspend fun searchIndexRows(): List<SearchIndexRow>
 
     @Query("SELECT * FROM channels WHERE id IN (:ids)")
@@ -188,6 +188,18 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE id = :id LIMIT 1")
     suspend fun getChannelById(id: String): ChannelEntity?
 
+    @Query("UPDATE channels SET streamUrl = :streamUrl, userAgent = :userAgent, referrer = :referrer WHERE id = :id")
+    suspend fun updateStream(id: String, streamUrl: String?, userAgent: String?, referrer: String?)
+
+    @Query("SELECT * FROM channels WHERE id LIKE 'addon:%' AND streamUrl IS NOT NULL")
+    suspend fun addonChannels(): List<ChannelEntity>
+
+    @Query("UPDATE channels SET streamUrl = NULL WHERE streamUrl = :url")
+    suspend fun clearStreamUrl(url: String)
+
+    @Query("DELETE FROM channels WHERE id LIKE 'addon:%'")
+    suspend fun deleteAddonChannels()
+
     /**
      * Up to `limit` other channels sharing the same groupTitle + type as `excludeId`.
      * Powers the "Meer in X" rail on detail screens.
@@ -226,6 +238,24 @@ interface ChannelDao {
 
     @Query("SELECT * FROM watch_progress WHERE profileId = :profileId AND channelId = :id LIMIT 1")
     suspend fun getProgress(profileId: String, id: String): WatchProgressEntity?
+
+    /**
+     * Unfinished add-on titles only, newest-first. The Add-ons tab uses this for its
+     * continue-watching filter; it deliberately does not join `channels`, because series
+     * catalogues are not imported into that table.
+     */
+    @Query(
+        "SELECT * FROM watch_progress WHERE profileId = :profileId " +
+            "AND channelId LIKE 'addon:%' " +
+            "AND positionMs > 0 AND durationMs > 0 " +
+            "AND positionMs < durationMs - :finishThresholdMs " +
+            "ORDER BY updatedAt DESC LIMIT :limit",
+    )
+    fun observeAddonProgress(
+        profileId: String,
+        finishThresholdMs: Long,
+        limit: Int,
+    ): Flow<List<WatchProgressEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveProgress(progress: WatchProgressEntity)
@@ -375,10 +405,45 @@ interface ChannelDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTmdbPopularCache(entry: TmdbPopularCacheEntity)
+
+    @Query("SELECT url FROM addon_dead_streams")
+    suspend fun deadAddonUrls(): List<String>
+
+    /**
+     * Free-text search across every imported add-on channel, whatever source or
+     * catalogue it came from. This is what makes the Add-ons search feel global:
+     * it answers from the local database immediately instead of waiting for the
+     * add-on's (unreliable) server-side `?search=` sweep.
+     */
+    @Query(
+        "SELECT * FROM channels WHERE id LIKE 'addon:%' AND " +
+            "(name LIKE '%' || :query || '%' OR groupTitle LIKE '%' || :query || '%') " +
+            "ORDER BY sortIndex ASC LIMIT :limit",
+    )
+    fun searchAddonChannels(query: String, limit: Int = 5_000): Flow<List<ChannelEntity>>
+
+    @Query("SELECT * FROM channels WHERE id LIKE 'addon:%' AND type = :type ORDER BY sortIndex ASC LIMIT :limit")
+    fun observeAddonChannels(type: String, limit: Int = 20_000): Flow<List<ChannelEntity>>
+
+    @Query("SELECT url FROM addon_dead_streams")
+    fun observeDeadAddonUrls(): Flow<List<String>>
+
+    @Query("SELECT * FROM addon_dead_streams ORDER BY checkedAt DESC LIMIT :limit")
+    fun observeDeadAddonStreams(limit: Int = 200): Flow<List<AddonDeadStreamEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addDeadAddonStream(entry: AddonDeadStreamEntity)
+
+    @Query("DELETE FROM addon_dead_streams WHERE url = :url")
+    suspend fun removeDeadAddonStream(url: String)
+
+    @Query("DELETE FROM addon_dead_streams")
+    suspend fun clearDeadAddonStreams()
 }
 
 data class SearchIndexRow(
     val id: String,
     val name: String,
     val type: String,
+    val groupTitle: String?,
 )

@@ -63,6 +63,14 @@ import com.indian.iptv.ui.theme.IptvTheme
 class PlayerActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
+
+    /**
+     * Headers for the stream currently being played (from a Stremio-compatible add-on).
+     * OkHttp reads this from its IO threads, so it must be thread-safe.
+     */
+    private val playbackHeaders =
+        java.util.concurrent.atomic.AtomicReference<Map<String, String>>(emptyMap())
+
     /**
      * Live ref to the embedded PlayerView. Stored so onKeyDown can forward D-pad events to
      * the built-in controller (seek, pause, subtitle button) that the user can't otherwise
@@ -298,6 +306,13 @@ class PlayerActivity : ComponentActivity() {
         val adhocUrls = intent.getStringArrayExtra(EXTRA_ADHOC_URLS)
         val adhocNames = intent.getStringArrayExtra(EXTRA_ADHOC_NAMES)
         val adhocType = intent.getStringExtra(EXTRA_ADHOC_TYPE)
+        val adhocUserAgents = intent.getStringArrayExtra(EXTRA_ADHOC_USER_AGENTS)
+        val adhocReferrers = intent.getStringArrayExtra(EXTRA_ADHOC_REFERRERS)
+        val adhocHeaderNames = intent.getStringArrayExtra(EXTRA_ADHOC_HEADER_NAMES).orEmpty()
+        val adhocHeaderValues = intent.getStringArrayExtra(EXTRA_ADHOC_HEADER_VALUES).orEmpty()
+        val adhocHeaders = adhocHeaderNames.indices.associate { i ->
+            adhocHeaderNames[i] to adhocHeaderValues.getOrElse(i) { "" }
+        }
 
         seriesMeta = intent.getStringExtra(EXTRA_SERIES_CHANNEL_ID)?.let { seriesId ->
             SeriesMeta(
@@ -328,6 +343,9 @@ class PlayerActivity : ComponentActivity() {
                             streamUrl = adhocUrls[i],
                             epgChannelId = null,
                             type = type,
+                            userAgent = adhocUserAgents?.getOrNull(i),
+                            referrer = adhocReferrers?.getOrNull(i),
+                            headers = adhocHeaders,
                         )
                     }
                 }
@@ -402,7 +420,18 @@ class PlayerActivity : ComponentActivity() {
                     DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS,
             )
         // OkHttp follows http→https / load-balancer redirects that DefaultHttpDataSource refuses.
-        val dataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(HttpClient.streaming))
+        // Some add-on/CDN streams are hotlink-protected and need a User-Agent/Referer. Applying
+        // them here (rather than via MediaItem request headers) makes sure they reach HLS
+        // playlist *and* segment requests, which are issued later by the HLS source.
+        val headerInterceptor = okhttp3.Interceptor { chain ->
+            val request = chain.request().newBuilder()
+            playbackHeaders.get().forEach { (name, value) -> request.header(name, value) }
+            chain.proceed(request.build())
+        }
+        val streamClient = HttpClient.streaming.newBuilder()
+            .addInterceptor(headerInterceptor)
+            .build()
+        val dataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(streamClient))
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
         val p = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -499,9 +528,64 @@ class PlayerActivity : ComponentActivity() {
                 // Fall through: pop a full-screen overlay rather than a Toast — on TV a
                 // 2-line toast in the corner is easy to miss, and the user then sits
                 // staring at a black screen wondering whether to touch anything.
+                // Surface the actual HTTP status when the server rejected the stream —
+                // "BAD_HTTP_STATUS" alone doesn't say whether it was a 403 (headers/expired
+                // link) or a 404/5xx (dead URL / provider issue).
+                val httpStatus = generateSequence(error.cause) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()?.responseCode
+                // An add-on channel can pass the reachability probe yet die during
+                // real playback when its signed CDN token expires. Blacklist that URL
+                // so it is never reused, then fall back to the next best probed link.
+                if (channel?.id?.startsWith("addon:") == true) {
+                    val failedUrl = channel.streamUrl
+                    if (failedUrl != null) {
+                        val isDrm = com.indian.iptv.data.addon.AddonStreamCache.isDrm(failedUrl)
+                        if (!isDrm) {
+                            com.indian.iptv.data.addon.BridgeTvCache.markDead(failedUrl)
+                        }
+                        val failedChannel = channel
+                        val indexAtFailure = currentIndex
+                        IptvApp.get().appScope.launch {
+                            val next = IptvApp.get().addonStreamResolver
+                                .onPlaybackFailure(failedChannel.id, failedUrl)
+                            if (next != null) {
+                                withContext(Dispatchers.Main) {
+                                    if (channels.getOrNull(indexAtFailure)?.id == failedChannel.id) {
+                                        channels = channels.mapIndexed { i, c ->
+                                            if (i == indexAtFailure) {
+                                                c.copy(
+                                                    streamUrl = next.url,
+                                                    userAgent = next.userAgent,
+                                                    referrer = next.referrer,
+                                                    headers = next.headers,
+                                                )
+                                            } else c
+                                        }
+                                        errorOverlay = null
+                                        playChannel(indexAtFailure)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // A DRM-protected add-on link is reachable but cannot be decrypted by
+                // the bundled player. Say so instead of showing a raw decoder error.
+                val drmFailure = channel?.let { ch ->
+                    ch.id.startsWith("addon:") &&
+                        ch.streamUrl?.let {
+                            com.indian.iptv.data.addon.AddonStreamCache.isDrm(it)
+                        } == true
+                } == true
                 errorOverlay = ErrorState(
                     channelName = channel?.name.orEmpty(),
-                    message = error.message ?: error.errorCodeName,
+                    message = if (drmFailure) {
+                        "This channel is DRM-protected and can't be played by the built-in player."
+                    } else {
+                        httpStatus?.let { "HTTP $it · ${error.errorCodeName}" }
+                            ?: error.message ?: error.errorCodeName
+                    },
                     canSkip = channels.size > 1,
                 )
             }
@@ -660,11 +744,26 @@ class PlayerActivity : ComponentActivity() {
         frameRateProbe.reset()
         frameRateJob?.cancel()
         loadLiveProgramme(channel)
+        // Install this channel's headers before prepare() so the very first media request
+        // carries them. Clearing on every channel change prevents headers leaking to the next.
+        playbackHeaders.set(
+            buildMap {
+                // Add-on streams may require Origin/Cookie/Authorization etc.
+                channel.headers.forEach { (name, value) -> put(name, value) }
+                if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                    channel.userAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
+                }
+                if (keys.none { it.equals("Referer", ignoreCase = true) }) {
+                    channel.referrer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
+                }
+            },
+        )
         val p = player ?: return
+        val mediaItem = MediaItem.fromUri(url)
         if (resumeMs > 0L) {
-            p.setMediaItem(MediaItem.fromUri(url), resumeMs)
+            p.setMediaItem(mediaItem, resumeMs)
         } else {
-            p.setMediaItem(MediaItem.fromUri(url))
+            p.setMediaItem(mediaItem)
         }
         p.prepare()
         val app = IptvApp.get()
@@ -945,13 +1044,18 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         val current = channels.getOrNull(currentIndex)
+        // Prefer the group that actually CONTAINS the playing channel: a favourite lives in
+        // both the favourites group and its category group, and matching the category title
+        // first made long-press OK open a category list instead of Favourites when the
+        // channel was started from the favourites rail (the home rail title differs from
+        // the player's favourites label, so a title match is also unreliable there).
         val byTitle = channelGroups.indexOfFirst { g -> g.title == current?.groupTitle }
         val containing = channelGroups.indexOfFirst { g -> g.channels.any { it.id == current?.id } }
         channelGroupIndex = when {
             channels.size == channelGroups.firstOrNull()?.channels?.size &&
                 channelGroups.firstOrNull()?.channels?.any { it.id == current?.id } == true -> 0
-            byTitle >= 0 -> byTitle
             containing >= 0 -> containing
+            byTitle >= 0 -> byTitle
             else -> 0
         }
         controlsVisible = false
@@ -1429,6 +1533,10 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_ADHOC_URLS = "adhoc_urls"
         const val EXTRA_ADHOC_NAMES = "adhoc_names"
         const val EXTRA_ADHOC_TYPE = "adhoc_type"
+        const val EXTRA_ADHOC_USER_AGENTS = "adhoc_user_agents"
+        const val EXTRA_ADHOC_REFERRERS = "adhoc_referrers"
+        const val EXTRA_ADHOC_HEADER_NAMES = "adhoc_header_names"
+        const val EXTRA_ADHOC_HEADER_VALUES = "adhoc_header_values"
 
         /** Content type whose full playable list is the zap list; used instead of huge id arrays. */
         const val EXTRA_SCOPE_TYPE = "scope_type"

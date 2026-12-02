@@ -24,4 +24,9 @@ data class Channel(
     val number: Int? = null,
     /** True when the stream or name indicates HD/720p/1080p/4K. */
     val isHd: Boolean = false,
+    /** Headers required by some add-on/CDN streams (e.g. hotlink-protected links). */
+    val userAgent: String? = null,
+    val referrer: String? = null,
+    /** Full header set from an add-on stream; may include Origin/Cookie/Authorization. */
+    val headers: Map<String, String> = emptyMap(),
 )

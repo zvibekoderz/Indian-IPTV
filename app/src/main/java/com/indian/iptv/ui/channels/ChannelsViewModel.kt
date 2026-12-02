@@ -31,6 +31,7 @@ import com.indian.iptv.data.AdultContent
 import com.indian.iptv.data.repo.PlaylistRefreshUseCase
 import com.indian.iptv.data.Channel
 import com.indian.iptv.data.ContentType
+import com.indian.iptv.data.LanguageGroups
 import com.indian.iptv.data.db.WatchedEpisodeEntity
 import com.indian.iptv.data.db.toDomain
 import com.indian.iptv.data.tmdb.MovieMatcher
@@ -168,7 +169,7 @@ private object ChannelsDerivations {
     fun favorites(
         selectedType: ContentType,
         channels: List<Channel>,
-        favoriteIds: Set<String>,
+        favoriteIds: List<String>,
     ): List<Channel> =
         if (selectedType != ContentType.TV || favoriteIds.isEmpty()) emptyList()
         else inFavoriteOrder(channels, favoriteIds)
@@ -247,7 +248,7 @@ private object ChannelsDerivations {
         selectedType: ContentType,
         channels: List<Channel>,
         categories: List<String>,
-        favoriteIds: Set<String>,
+        favoriteIds: List<String>,
         continueWatching: List<Channel>,
         popularSeries: List<Channel>,
         popularMovies: List<Channel>,
@@ -295,7 +296,11 @@ private object ChannelsDerivations {
                 grouped.forEach { (cat, chs) ->
                     if (cat != ChannelsUiState.UNCATEGORIZED && cat !in categories) add(cat to chs)
                 }
-            }.map { (title, chs) -> Rail(title, chs.take(ChannelsUiState.MAX_PER_RAIL)) }
+            }
+                // Language-named rails ("Hindi", "Tamil", …) bury the real genres on the
+                // home screen — drop them here; the channels stay reachable via Categories.
+                .filterNot { (title, _) -> LanguageGroups.isLanguageTitle(title) }
+                .map { (title, chs) -> Rail(title, chs.take(ChannelsUiState.MAX_PER_RAIL)) }
             addAll(categoryRails.take(ChannelsUiState.MAX_RAILS - size))
         }.distinctBy { it.title }
     }
@@ -338,6 +343,9 @@ class ChannelsViewModel : ViewModel() {
     private val _hoverChannel = MutableStateFlow<Channel?>(null)
     val hoverChannel: StateFlow<Channel?> = _hoverChannel.asStateFlow()
 
+    /** URLs confirmed dead; add-on rows using one are hidden from lists and search. */
+    @Volatile private var deadStreamUrls: Set<String> = emptySet()
+
     /**
      * Debounced hover for the hero backdrop swap: fast D-pad scrolling passes over many
      * cards, and only the one the user settles on should repaint the hero.
@@ -358,6 +366,7 @@ class ChannelsViewModel : ViewModel() {
         val ids: Array<String>,
         val names: Array<String>,
         val types: Array<String>,
+        val groups: Array<String>,
     )
 
     private val searchIndexFlow: StateFlow<SearchIndex?> = dao.observeChannelCount()
@@ -369,6 +378,7 @@ class ChannelsViewModel : ViewModel() {
                 ids = Array(rows.size) { i -> rows[i].id },
                 names = Array(rows.size) { i -> normalizeForSearch(rows[i].name) },
                 types = Array(rows.size) { i -> rows[i].type },
+                groups = Array(rows.size) { i -> normalizeForSearch(rows[i].groupTitle.orEmpty()) },
             )
         }
         .flowOn(Dispatchers.IO)
@@ -377,20 +387,18 @@ class ChannelsViewModel : ViewModel() {
     private suspend fun runSearch(index: SearchIndex, query: String): List<Channel> {
         val needle = normalizeForSearch(query)
         if (needle.isEmpty()) return emptyList()
-        val perType = HashMap<String, Int>()
         val hits = ArrayList<String>()
         for (i in index.ids.indices) {
-            if (!index.names[i].contains(needle)) continue
-            val count = perType[index.types[i]] ?: 0
-            if (count >= SEARCH_LIMIT_PER_TYPE) continue
-            perType[index.types[i]] = count + 1
+            if (!index.names[i].contains(needle) && !index.groups[i].contains(needle)) continue
             hits += index.ids[i]
+            if (hits.size >= SEARCH_LIMIT_PER_TYPE) break
         }
         if (hits.isEmpty()) return emptyList()
         val byId = hits.chunked(500)
             .flatMap { dao.getChannelsByIds(it) }
             .associateBy { it.id }
         return AdultContent.filterChannels(hits.mapNotNull { byId[it]?.toDomain() }, app.kidsMode.value) { it.groupTitle }
+            .filterNot { it.id.startsWith("addon:") && it.streamUrl in deadStreamUrls }
     }
 
     fun rememberFocus(type: ContentType, memory: RailFocusMemory?) {
@@ -412,8 +420,15 @@ class ChannelsViewModel : ViewModel() {
     // all three warm; memory cost is bounded by `limitFor` plus the country filter.
     private val channelsByType: Map<ContentType, StateFlow<List<Channel>>> =
         ContentType.values().associateWith { type ->
-            combine(dao.observeChannelsByType(type.name, limitFor(type)), app.kidsMode) { rows, kids ->
-                AdultContent.filterChannels(rows.map { it.toDomain() }.distinctBy { it.id }, kids) { it.groupTitle }
+            combine(
+                dao.observeChannelsByType(type.name, limitFor(type)),
+                app.kidsMode,
+                dao.observeDeadAddonUrls(),
+            ) { rows, kids, dead ->
+                deadStreamUrls = dead.toHashSet()
+                AdultContent.filterChannels(rows.map { it.toDomain() }, kids) { it.groupTitle }
+                    .filterNot { it.id.startsWith("addon:") && it.streamUrl in deadStreamUrls }
+                    .distinctBy { it.id }
             }
                 .flowOn(Dispatchers.Default)
                 .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -658,7 +673,7 @@ class ChannelsViewModel : ViewModel() {
                     selectedType = s.selectedType,
                     channels = s.channels,
                     categories = s.categories,
-                    favoriteIds = s.favoriteIds,
+                    favoriteIds = s.favoriteIds.toList(),
                     continueWatching = s.continueWatching,
                     popularSeries = s.popularSeries,
                     popularMovies = s.popularMovies,
@@ -899,14 +914,14 @@ class ChannelsViewModel : ViewModel() {
     }
 
     private fun limitFor(type: ContentType): Int = when (type) {
-        // TV needs to cover favorites management, so give it headroom over the usual ~26k.
-        ContentType.TV -> 40000
-        // Movies/Series only feed the rails (200 items × 60 rails = 12k); cap well above that.
-        ContentType.MOVIE, ContentType.SERIES -> 20000
+        // Home rails show at most MAX_RAILS * MAX_PER_RAIL items. Keep the query bounded;
+        // Categories and search use uncapped queries, so no channel becomes unreachable.
+        ContentType.TV -> 15_000
+        ContentType.MOVIE, ContentType.SERIES -> 8_000
     }
 
     private companion object {
-        const val SEARCH_LIMIT_PER_TYPE = 60
+        const val SEARCH_LIMIT_PER_TYPE = 5_000
         const val HOVER_SETTLE_MS = 350L
         const val CONTINUE_LIMIT = 20
         const val CONTINUE_FINISH_THRESHOLD_MS = 30_000L
@@ -936,7 +951,7 @@ private data class DerivationInputs(
     val selectedType: ContentType,
     val channels: List<Channel>,
     val categories: List<String>,
-    val favoriteIds: Set<String>,
+    val favoriteIds: List<String>,
     val continueWatching: List<Channel>,
     val popularSeries: List<Channel>,
     val popularMovies: List<Channel>,
@@ -963,8 +978,10 @@ internal fun normalizeForSearch(text: String): String =
 
 private val COMBINING_MARKS = Regex("\\p{M}+")
 
-/** Channels that are favourites, in the order of [favoriteIds] (the user's own order). */
-internal fun inFavoriteOrder(channels: List<Channel>, favoriteIds: Set<String>): List<Channel> {
+/** Channels that are favourites, in the exact order the user chose.
+ *  [favoriteIds] must be order-sensitive (a List), not a Set: reordering writes a new
+ *  `position` for every row and the rail must reflect that immediately. */
+internal fun inFavoriteOrder(channels: List<Channel>, favoriteIds: List<String>): List<Channel> {
     val byId = channels.associateBy { it.id }
     return favoriteIds.mapNotNull { byId[it] }
 }

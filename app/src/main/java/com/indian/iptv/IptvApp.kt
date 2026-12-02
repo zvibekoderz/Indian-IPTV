@@ -12,18 +12,26 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.indian.iptv.data.addon.AddonBootResolver
+import com.indian.iptv.data.addon.AddonCatalogCache
+import com.indian.iptv.data.addon.AddonStreamCache
+import com.indian.iptv.data.addon.AddonStreamResolver
+import com.indian.iptv.data.addon.BridgeTvCache
 import com.indian.iptv.data.db.IptvDatabase
 import com.indian.iptv.data.remote.HttpClient
 import com.indian.iptv.data.reminders.Reminders
 import com.indian.iptv.data.repo.EpgRefreshWorker
 import com.indian.iptv.data.repo.PlaylistRefreshScheduler
 import com.indian.iptv.data.repo.PlaylistRefreshUseCase
+import com.indian.iptv.data.settings.DEFAULT_ADDON_URLS
 import com.indian.iptv.data.settings.SettingsStore
 import com.indian.iptv.data.tmdb.TmdbHeroPreloader
 import com.indian.iptv.data.tmdb.TmdbMovieDetailsRepository
 import com.indian.iptv.data.tmdb.TmdbPopularRepository
+import com.indian.iptv.data.tvepg.TvepgCatalogue
 
 /**
  * Poor man's DI. For a weekend-sized project a handful of lazy singletons beats
@@ -33,10 +41,13 @@ class IptvApp : Application(), ImageLoaderFactory {
 
     val settings: SettingsStore by lazy { SettingsStore(this) }
     val database: IptvDatabase by lazy { IptvDatabase.get(this) }
+    val addonStreamResolver: AddonStreamResolver by lazy { AddonStreamResolver(database.channelDao()) }
+    val addonBootResolver: AddonBootResolver by lazy { AddonBootResolver(this) }
     val refreshUseCase: PlaylistRefreshUseCase by lazy {
         PlaylistRefreshUseCase(
             settings = settings,
             dao = database.channelDao(),
+            addonResolver = addonStreamResolver,
             onCatalogueChanged = { tmdbMovieDetails.invalidateMovieIndex() },
         )
     }
@@ -85,6 +96,24 @@ class IptvApp : Application(), ImageLoaderFactory {
         // HttpClient.okHttp for Retrofit construction, and Coil below reuses the same
         // instance so connection pools aren't fragmented.
         HttpClient.init(this)
+        // Persistent cache for the Bridge TV tab (probe + search results).
+        BridgeTvCache.init(this)
+        // Cache of probed add-on streams (best + instant playback fallbacks).
+        AddonStreamCache.init(this)
+        // Cache of add-on catalogue listings, so the Add-ons tab opens instantly.
+        AddonCatalogCache.init(this)
+        // Bundled mitthu786/tvepg name -> id/logo map used to enrich M3U channels.
+        TvepgCatalogue.load(this)
+
+        // Restore the full add-on source list (the QR form can overwrite it with only
+        // the last submitted URLs). Runs once per install.
+        appScope.launch {
+            if (!settings.addonUrlsMigrated.first()) {
+                settings.setAddonUrls(DEFAULT_ADDON_URLS)
+                settings.setAddonsEnabled(true)
+                settings.markAddonUrlsMigrated()
+            }
+        }
 
         // Apply the nightly-refresh schedule on every app start AND reapply whenever the
         // user toggles the switch or changes the hour. Distinct-until-changed means that
@@ -98,7 +127,17 @@ class IptvApp : Application(), ImageLoaderFactory {
         }
         EpgRefreshWorker.schedule(this)
         reminders.start()
+
+        // Boot/app-start stream resolution is background and upgrade-only: the home
+        // screen opens on the last-known best link and rows are upgraded as probes finish.
+        // A short delay keeps the first frame and catalogue refresh uncontended.
+        appScope.launch {
+            kotlinx.coroutines.delay(3_000L)
+            runCatching { addonBootResolver.resolveAllIfEnabled() }
+                .onFailure { android.util.Log.w("IptvApp", "Boot resolution failed", it) }
+        }
     }
+
 
     /**
      * Explicit Coil configuration. Defaults allocate ~15% of heap to memory cache

@@ -16,6 +16,9 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 /** Shipped default playlist: iptv-org's India-only list (~220 KB). */
 const val DEFAULT_M3U_URL = "https://iptv-org.github.io/iptv/countries/in.m3u"
 
+/** No add-on source is pre-filled; all URLs come from the user's Settings form. */
+val DEFAULT_ADDON_URLS: List<String> = emptyList()
+
 class SettingsStore(private val context: Context) {
 
     val sourceConfig: Flow<SourceConfig?> = context.dataStore.data.map { prefs ->
@@ -116,6 +119,139 @@ class SettingsStore(private val context: Context) {
 
     private fun recentSearchesKey(profileId: String) =
         stringPreferencesKey("recent_searches::$profileId")
+
+    /**
+     * Base URL of a Stremio-compatible add-on (CNCVerse Bridge runs one on
+     * http://127.0.0.1:8080). Blank = add-on screen disabled.
+     */
+    val addonUrl: Flow<String> = context.dataStore.data.map { it[ADDON_URL].orEmpty() }
+
+    /**
+     * Every configured Stremio-compatible add-on manifest URL, in order.
+     * Migrates the older single-URL key on first read so existing Bridge users
+     * keep their source. The index in this list is part of the add-on channel id,
+     * so reordering changes identity (reordering sources is rare).
+     */
+    val addonUrls: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        val multi = prefs[ADDON_URLS]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+        if (!multi.isNullOrEmpty()) multi
+        else listOfNotNull(prefs[ADDON_URL]?.trim()?.takeIf { it.isNotBlank() })
+    }
+
+    val addonUrlsMigrated: Flow<Boolean> =
+        context.dataStore.data.map { it[ADDON_URLS_MIGRATED] ?: false }
+
+    suspend fun markAddonUrlsMigrated() {
+        context.dataStore.edit { prefs -> prefs[ADDON_URLS_MIGRATED] = true }
+    }
+
+    suspend fun setAddonUrls(urls: List<String>) {
+        val clean = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        context.dataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(ADDON_URLS)
+                prefs.remove(ADDON_URL)
+            } else {
+                prefs[ADDON_URLS] = clean.joinToString("\n")
+                prefs[ADDON_URL] = clean.first()
+            }
+        }
+    }
+
+    /** Whether add-on streams are imported into the main catalogue at all. */
+    val addonsEnabled: Flow<Boolean> = context.dataStore.data.map { it[ADDONS_ENABLED] ?: false }
+
+    suspend fun setAddonsEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[ADDONS_ENABLED] = enabled }
+    }
+
+    /** Re-probe and upgrade add-on streams in the background whenever the TV boots. */
+    val addonBootResolution: Flow<Boolean> = context.dataStore.data.map { it[ADDON_BOOT_RESOLUTION] ?: true }
+
+    suspend fun setAddonBootResolution(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[ADDON_BOOT_RESOLUTION] = enabled }
+    }
+
+    /**
+     * Result of the last boot / manual add-on stream resolution, shown in Settings.
+     * Format: "working|dead|total".
+     */
+    val lastAddonResolution: Flow<String> = context.dataStore.data.map { it[LAST_ADDON_RESOLUTION].orEmpty() }
+
+    suspend fun setLastAddonResolution(working: Int, dead: Int, total: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[LAST_ADDON_RESOLUTION] = "$working|$dead|$total"
+            prefs[LAST_ADDON_RESOLUTION_AT] = System.currentTimeMillis()
+        }
+    }
+
+    /** Epoch millis of the last stream-resolution pass; 0 = never. */
+    val lastAddonResolutionAt: Flow<Long> =
+        context.dataStore.data.map { it[LAST_ADDON_RESOLUTION_AT] ?: 0L }
+
+    suspend fun setAddonUrl(value: String) {
+        context.dataStore.edit { prefs ->
+            val clean = value.trim()
+            if (clean.isEmpty()) prefs.remove(ADDON_URL) else prefs[ADDON_URL] = clean
+        }
+    }
+
+    /**
+     * Bridge TV favourites, keyed by the add-on's `meta.id` (stable across
+     * catalogs and signed-URL changes). Stored as a newline-separated string
+     * because DataStore Preferences has no set primitive.
+     */
+    val bridgeFavourites: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[BRIDGE_FAVOURITES]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    suspend fun setBridgeFavourites(ids: Set<String>) {
+        context.dataStore.edit { prefs ->
+            val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            if (clean.isEmpty()) prefs.remove(BRIDGE_FAVOURITES)
+            else prefs[BRIDGE_FAVOURITES] = clean.joinToString("\n")
+        }
+    }
+
+    /**
+     * Auto-favourites the user explicitly unstarred. Without this, the next
+     * Kannaḍa/Udaya row update would immediately re-add the same id.
+     */
+    val bridgeFavouriteDismissals: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[BRIDGE_FAVOURITE_DISMISSALS]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    suspend fun setBridgeFavouriteDismissals(ids: Set<String>) {
+        context.dataStore.edit { prefs ->
+            val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            if (clean.isEmpty()) prefs.remove(BRIDGE_FAVOURITE_DISMISSALS)
+            else prefs[BRIDGE_FAVOURITE_DISMISSALS] = clean.joinToString("\n")
+        }
+    }
+
+    /**
+     * Whether CNCVerse Bridge should be opened automatically after the TV boots.
+     * Bridge itself has no boot receiver and its licence forbids modifying it, so
+     * our app performs the best-effort auto-launch instead.
+     */
+    val bridgeAutoLaunch: Flow<Boolean> = context.dataStore.data.map { it[BRIDGE_AUTO_LAUNCH] ?: true }
+
+    suspend fun setBridgeAutoLaunch(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[BRIDGE_AUTO_LAUNCH] = enabled }
+    }
 
     /** Epoch millis of the last successful catalogue refresh. 0 = never. */
     val lastRefreshSuccessAt: Flow<Long> = context.dataStore.data.map { it[LAST_REFRESH_AT] ?: 0L }
@@ -283,6 +419,16 @@ class SettingsStore(private val context: Context) {
         val XT_PASS = stringPreferencesKey("xt_pass")
         val PLAYLIST_ETAG = stringPreferencesKey("playlist_etag")
         val PLAYLIST_LAST_MODIFIED = stringPreferencesKey("playlist_last_modified")
+        val ADDON_URL = stringPreferencesKey("stremio_addon_url")
+        val ADDON_URLS = stringPreferencesKey("stremio_addon_urls")
+        val ADDONS_ENABLED = booleanPreferencesKey("addons_enabled")
+        val ADDON_BOOT_RESOLUTION = booleanPreferencesKey("addon_boot_resolution")
+        val LAST_ADDON_RESOLUTION = stringPreferencesKey("last_addon_resolution")
+        val ADDON_URLS_MIGRATED = booleanPreferencesKey("addon_urls_migrated")
+        val LAST_ADDON_RESOLUTION_AT = longPreferencesKey("last_addon_resolution_at")
+        val BRIDGE_FAVOURITES = stringPreferencesKey("bridge_tv_favourites")
+        val BRIDGE_FAVOURITE_DISMISSALS = stringPreferencesKey("bridge_tv_favourite_dismissals")
+        val BRIDGE_AUTO_LAUNCH = booleanPreferencesKey("bridge_auto_launch")
         val LAST_REFRESH_AT = longPreferencesKey("last_refresh_at")
         val LAST_EPG_REFRESH_AT = longPreferencesKey("last_epg_refresh_at")
         val CATALOGUE_VERSION = androidx.datastore.preferences.core.intPreferencesKey("catalogue_version")

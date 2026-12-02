@@ -28,12 +28,15 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.indian.iptv.data.Channel
 import com.indian.iptv.R
 import com.indian.iptv.data.ContentType
 import com.indian.iptv.data.catchup.Catchup
 import com.indian.iptv.data.settings.SourceConfig
 import com.indian.iptv.player.PlayerActivity
+import com.indian.iptv.ui.addons.AddonsScreen
+import com.indian.iptv.ui.bridgetv.BridgeTvScreen
 import com.indian.iptv.ui.categories.CategoriesScreen
 import com.indian.iptv.ui.guide.GuideScreen
 import com.indian.iptv.ui.channels.ChannelsScreen
@@ -61,6 +64,7 @@ class MainActivity : ComponentActivity() {
                         onPlay = { channel, list, resumeMs -> openPlayer(channel, list, resumeMs) },
                         onPlayEpisode = { ep, season, series, resumeMs -> openPlayerForEpisode(ep, season, series, resumeMs) },
                         onPlayDirect = ::onPlayDirect,
+                        onPlayAddon = ::openAddonStream,
                     )
                     ReminderHost(onWatch = ::openLiveChannel)
                 }
@@ -94,6 +98,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openPlayer(channel: Channel, all: List<Channel>, resumeMs: Long) {
+        // Add-on rows are imported as metadata first. If this one has no verified stream
+        // yet, resolve the best working direct link on demand and play it immediately.
+        if (channel.id.startsWith("addon:") && channel.streamUrl == null) {
+            resolveAndPlayAddon(channel)
+            return
+        }
         val intent = Intent(this, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_CHANNEL_ID, channel.id)
             // Tens of thousands of ids blow the 1 MB binder limit; let the player query instead.
@@ -105,6 +115,145 @@ class MainActivity : ComponentActivity() {
             if (resumeMs > 0L) putExtra(PlayerActivity.EXTRA_RESUME_POSITION_MS, resumeMs)
         }
         startActivity(intent)
+    }
+
+    /** Play a direct stream URL resolved from a Stremio-compatible add-on. */
+    private fun openAddonStream(
+        url: String,
+        title: String,
+        headers: Map<String, String>,
+        channelId: String? = null,
+        resumeMs: Long = 0L,
+    ) {
+        val id = channelId ?: "addon:${url.hashCode()}"
+        val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
+        val referrer = headers.entries.firstOrNull {
+            it.key.equals("Referer", true) || it.key.equals("Referrer", true)
+        }?.value
+        startActivity(
+            Intent(this, PlayerActivity::class.java).apply {
+                putExtra(PlayerActivity.EXTRA_CHANNEL_ID, id)
+                putExtra(PlayerActivity.EXTRA_ADHOC_IDS, arrayOf(id))
+                putExtra(PlayerActivity.EXTRA_ADHOC_URLS, arrayOf(url))
+                putExtra(PlayerActivity.EXTRA_ADHOC_NAMES, arrayOf(title))
+                putExtra(PlayerActivity.EXTRA_ADHOC_TYPE, ContentType.MOVIE.name)
+                putExtra(PlayerActivity.EXTRA_ADHOC_USER_AGENTS, arrayOf(userAgent))
+                putExtra(PlayerActivity.EXTRA_ADHOC_REFERRERS, arrayOf(referrer))
+                if (resumeMs > 0L) putExtra(PlayerActivity.EXTRA_RESUME_POSITION_MS, resumeMs)
+                putExtra(
+                    PlayerActivity.EXTRA_ADHOC_HEADER_NAMES,
+                    ArrayList(headers.entries.map { it.key }),
+                )
+                putExtra(
+                    PlayerActivity.EXTRA_ADHOC_HEADER_VALUES,
+                    ArrayList(headers.entries.map { it.value }),
+                )
+            },
+        )
+    }
+
+    /** Resolve and play the best working stream for a metadata-only add-on row. */
+    private fun resolveAndPlayAddon(channel: Channel) {
+        val ref = com.indian.iptv.data.addon.AddonStreamResolver.parseChannelId(channel.id) ?: return
+        lifecycleScope.launch {
+            val app = IptvApp.get()
+            val urls = app.settings.addonUrls.first()
+            val addon = urls.getOrNull(ref.sourceIndex)
+                ?.let { com.indian.iptv.data.addon.StremioAddon.create(it) }
+            if (addon == null) return@launch
+            val meta = com.indian.iptv.data.addon.StremioAddon.Meta(
+                id = ref.metaId,
+                type = ref.type.lowercase(),
+                name = channel.name,
+                poster = channel.logoUrl,
+                background = null,
+                description = null,
+                releaseInfo = null,
+            )
+            val cacheKey = com.indian.iptv.data.addon.AddonStreamCache.keyForChannelId(channel.id)
+            var best = cacheKey?.let { com.indian.iptv.data.addon.AddonStreamCache.best(it) }
+            if (best == null) {
+                // Fast path: pick the highest-labelled direct URL immediately. A full
+                // probe can take many seconds on a TV network; play first, then verify
+                // and upgrade in the background. Dead links stay excluded.
+                val dead = app.addonStreamResolver.deadUrls()
+                val direct = runCatching { addon.streams(meta.type, meta.id) }
+                    .getOrDefault(emptyList())
+                    .filter { it.url !in dead }
+                    // A clear stream always beats a DRM one: the bundled player cannot
+                    // decrypt the protected variant.
+                    .sortedWith(
+                        compareByDescending<com.indian.iptv.data.addon.StremioAddon.Stream> { !it.isDrm }
+                            .thenByDescending {
+                                com.indian.iptv.data.addon.AddonStreamResolver.qualityOf(it.label, it.url).first
+                            },
+                    )
+                    .firstOrNull()
+                if (direct != null) {
+                    val (rank, label) = com.indian.iptv.data.addon.AddonStreamResolver.qualityOf(
+                        direct.label, direct.url,
+                    )
+                    best = com.indian.iptv.data.addon.ResolvedStream(
+                        url = direct.url,
+                        headers = direct.headers,
+                        qualityLabel = label,
+                        qualityRank = rank,
+                        latencyMs = -1L,
+                        isDrm = direct.isDrm,
+                    )
+                }
+            }
+            val chosen = best
+            android.util.Log.i(TAG, "addon play ${channel.name}: best=${chosen?.url?.take(120)}")
+            if (chosen == null) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity, "No working direct stream found for ${channel.name}",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                return@launch
+            }
+            if (chosen.isDrm) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "${channel.name} is DRM-protected and can't be played by the built-in player.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+                return@launch
+            }
+            // Remember the choice so the next tap starts instantly and so a DRM link
+            // is never mistaken for a broken one. An existing list is kept as-is so the
+            // fallback candidates survive.
+            if (cacheKey != null && com.indian.iptv.data.addon.AddonStreamCache.get(cacheKey).isNullOrEmpty()) {
+                com.indian.iptv.data.addon.AddonStreamCache.put(cacheKey, listOf(chosen))
+            }
+            // Room writes must be off the main thread — doing this inside the Main
+            // context aborted the coroutine before the player could be opened.
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.database.channelDao().updateStream(channel.id, chosen.url, chosen.userAgent, chosen.referrer)
+            }
+            openAddonStream(chosen.url, channel.name, chosen.headers, channel.id)
+
+            // Verify and upgrade in the background. The user is already watching the
+            // instant choice, so a slow probe never holds them on a black screen.
+            if (cacheKey != null) {
+                app.appScope.launch {
+                    val verified = app.addonStreamResolver
+                        .resolve(addon, ref.sourceIndex, ref.type, meta, force = true)
+                        .firstOrNull { !it.isDrm }
+                    if (verified != null && verified.url != chosen.url) {
+                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            app.database.channelDao().updateStream(
+                                channel.id, verified.url, verified.userAgent, verified.referrer,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun openLiveChannel(channelId: String) {
@@ -141,6 +290,10 @@ class MainActivity : ComponentActivity() {
      * routing ad-hoc extras for episodes (not in Room) vs. normal extras for movies.
      */
     private fun onPlayDirect(channel: Channel) {
+        if (channel.id.startsWith("addon:") && channel.streamUrl == null) {
+            resolveAndPlayAddon(channel)
+            return
+        }
         lifecycleScope.launch {
             val app = IptvApp.get()
             val dao = app.database.channelDao()
@@ -184,6 +337,8 @@ private sealed interface Route {
     data class SeriesDetail(val seriesId: String, val preview: Channel? = null) : Route
     data class Categories(val type: ContentType, val category: String?) : Route
     data object Guide : Route
+    data object Addons : Route
+    data object BridgeTv : Route
     data class PinGate(val target: Route) : Route
 }
 
@@ -195,6 +350,7 @@ private fun AppRoot(
     onPlay: (Channel, List<Channel>, Long) -> Unit,
     onPlayEpisode: (Episode, SeriesSeason, SeriesRef, Long) -> Unit,
     onPlayDirect: (Channel) -> Unit,
+    onPlayAddon: (String, String, Map<String, String>, String?, Long) -> Unit,
 ) {
     val app = IptvApp.get()
     // Sentinel wrapper for "first emit hasn't arrived yet" vs "emit arrived but null".
@@ -295,6 +451,7 @@ private fun AppRoot(
                 onPlay = onPlay,
                 onPlayEpisode = onPlayEpisode,
                 onPlayDirect = onPlayDirect,
+                onPlayAddon = onPlayAddon,
             )
         }
     }
@@ -314,6 +471,7 @@ private fun AppRouteHost(
     onPlay: (Channel, List<Channel>, Long) -> Unit,
     onPlayEpisode: (Episode, SeriesSeason, SeriesRef, Long) -> Unit,
     onPlayDirect: (Channel) -> Unit,
+    onPlayAddon: (String, String, Map<String, String>, String?, Long) -> Unit,
 ) {
     // Keyed on the route so two consecutive screens of the same kind (film → related film)
     // don't share remembered state such as the initial focus request.
@@ -337,6 +495,7 @@ private fun AppRouteHost(
                 onOpenSettings = { onNavigate(Route.Settings) },
                 onOpenCategories = { type, category -> onNavigate(Route.Categories(type, category)) },
                 onOpenGuide = { onNavigate(Route.Guide) },
+                onOpenAddons = { onNavigate(Route.Addons) },
                 onOpenProfiles = { onNavigate(Route.Profiles) },
                 onPlay = { channel, list ->
                     when (channel.type) {
@@ -382,6 +541,14 @@ private fun AppRouteHost(
                 onBack = onBack,
                 onPlay = { channel, list -> onPlay(channel, list, 0L) },
                 onPlayItem = onPlayDirect,
+            )
+            Route.Addons -> AddonsScreen(
+                onBack = onBack,
+                onPlay = onPlayAddon,
+            )
+            Route.BridgeTv -> BridgeTvScreen(
+                onBack = onBack,
+                onPlay = { url, title, headers -> onPlayAddon(url, title, headers, null, 0L) },
             )
             is Route.Categories -> CategoriesScreen(
                 type = route.type,
