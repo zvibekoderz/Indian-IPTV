@@ -2459,7 +2459,7 @@ internal fun PosterCard(
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            if (landscape) 0.45f else 0.6f to Color.Transparent,
+                            (if (landscape) 0.45f else 0.6f) to Color.Transparent,
                             1f to IptvPalette.BackgroundDeep.copy(alpha = 0.92f),
                         )
                     )
