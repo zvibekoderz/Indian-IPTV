@@ -108,13 +108,15 @@ class AddonBootResolver(
                         )
                         val best = runCatching {
                             resolver.resolve(addon, ref.sourceIndex, ref.type, meta, force = true, dead = dead)
-                                .firstOrNull()
+                                .firstOrNull { !it.isDrm }
                         }.getOrNull()
                         if (best != null) {
                             dao.updateStream(row.id, best.url, best.userAgent, best.referrer)
                             working++
                         } else {
                             // Keep row.streamUrl: last-known best stays playable until replaced.
+                            // A DRM-only result is reachable but cannot be decrypted, so it
+                            // never replaces a link we already know works.
                             deadCount++
                         }
                         done++

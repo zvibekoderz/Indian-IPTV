@@ -180,9 +180,15 @@ class MainActivity : ComponentActivity() {
                 val direct = runCatching { addon.streams(meta.type, meta.id) }
                     .getOrDefault(emptyList())
                     .filter { it.url !in dead }
-                    .maxByOrNull {
-                        com.indian.iptv.data.addon.AddonStreamResolver.qualityOf(it.label, it.url).first
-                    }
+                    // A clear stream always beats a DRM one: the bundled player cannot
+                    // decrypt the protected variant.
+                    .sortedWith(
+                        compareByDescending<com.indian.iptv.data.addon.StremioAddon.Stream> { !it.isDrm }
+                            .thenByDescending {
+                                com.indian.iptv.data.addon.AddonStreamResolver.qualityOf(it.label, it.url).first
+                            },
+                    )
+                    .firstOrNull()
                 if (direct != null) {
                     val (rank, label) = com.indian.iptv.data.addon.AddonStreamResolver.qualityOf(
                         direct.label, direct.url,
@@ -193,6 +199,7 @@ class MainActivity : ComponentActivity() {
                         qualityLabel = label,
                         qualityRank = rank,
                         latencyMs = -1L,
+                        isDrm = direct.isDrm,
                     )
                 }
             }
@@ -207,6 +214,22 @@ class MainActivity : ComponentActivity() {
                 }
                 return@launch
             }
+            if (chosen.isDrm) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "${channel.name} is DRM-protected and can't be played by the built-in player.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+                return@launch
+            }
+            // Remember the choice so the next tap starts instantly and so a DRM link
+            // is never mistaken for a broken one. An existing list is kept as-is so the
+            // fallback candidates survive.
+            if (cacheKey != null && com.indian.iptv.data.addon.AddonStreamCache.get(cacheKey).isNullOrEmpty()) {
+                com.indian.iptv.data.addon.AddonStreamCache.put(cacheKey, listOf(chosen))
+            }
             // Room writes must be off the main thread — doing this inside the Main
             // context aborted the coroutine before the player could be opened.
             withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -220,7 +243,7 @@ class MainActivity : ComponentActivity() {
                 app.appScope.launch {
                     val verified = app.addonStreamResolver
                         .resolve(addon, ref.sourceIndex, ref.type, meta, force = true)
-                        .firstOrNull()
+                        .firstOrNull { !it.isDrm }
                     if (verified != null && verified.url != chosen.url) {
                         withContext(kotlinx.coroutines.Dispatchers.IO) {
                             app.database.channelDao().updateStream(

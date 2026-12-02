@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.indian.iptv.data.addon.AddonBootResolver
+import com.indian.iptv.data.addon.AddonCatalogCache
 import com.indian.iptv.data.addon.AddonStreamCache
 import com.indian.iptv.data.addon.AddonStreamResolver
 import com.indian.iptv.data.addon.BridgeTvCache
@@ -99,6 +100,8 @@ class IptvApp : Application(), ImageLoaderFactory {
         BridgeTvCache.init(this)
         // Cache of probed add-on streams (best + instant playback fallbacks).
         AddonStreamCache.init(this)
+        // Cache of add-on catalogue listings, so the Add-ons tab opens instantly.
+        AddonCatalogCache.init(this)
         // Bundled mitthu786/tvepg name -> id/logo map used to enrich M3U channels.
         TvepgCatalogue.load(this)
 

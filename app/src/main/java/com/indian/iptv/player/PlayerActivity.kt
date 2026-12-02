@@ -540,7 +540,10 @@ class PlayerActivity : ComponentActivity() {
                 if (channel?.id?.startsWith("addon:") == true) {
                     val failedUrl = channel.streamUrl
                     if (failedUrl != null) {
-                        com.indian.iptv.data.addon.BridgeTvCache.markDead(failedUrl)
+                        val isDrm = com.indian.iptv.data.addon.AddonStreamCache.isDrm(failedUrl)
+                        if (!isDrm) {
+                            com.indian.iptv.data.addon.BridgeTvCache.markDead(failedUrl)
+                        }
                         val failedChannel = channel
                         val indexAtFailure = currentIndex
                         IptvApp.get().appScope.launch {
@@ -567,10 +570,22 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+                // A DRM-protected add-on link is reachable but cannot be decrypted by
+                // the bundled player. Say so instead of showing a raw decoder error.
+                val drmFailure = channel?.let { ch ->
+                    ch.id.startsWith("addon:") &&
+                        ch.streamUrl?.let {
+                            com.indian.iptv.data.addon.AddonStreamCache.isDrm(it)
+                        } == true
+                } == true
                 errorOverlay = ErrorState(
                     channelName = channel?.name.orEmpty(),
-                    message = httpStatus?.let { "HTTP $it · ${error.errorCodeName}" }
-                        ?: error.message ?: error.errorCodeName,
+                    message = if (drmFailure) {
+                        "This channel is DRM-protected and can't be played by the built-in player."
+                    } else {
+                        httpStatus?.let { "HTTP $it · ${error.errorCodeName}" }
+                            ?: error.message ?: error.errorCodeName
+                    },
                     canSkip = channels.size > 1,
                 )
             }

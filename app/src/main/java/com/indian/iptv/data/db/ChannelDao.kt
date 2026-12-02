@@ -409,6 +409,19 @@ interface ChannelDao {
     @Query("SELECT url FROM addon_dead_streams")
     suspend fun deadAddonUrls(): List<String>
 
+    /**
+     * Free-text search across every imported add-on channel, whatever source or
+     * catalogue it came from. This is what makes the Add-ons search feel global:
+     * it answers from the local database immediately instead of waiting for the
+     * add-on's (unreliable) server-side `?search=` sweep.
+     */
+    @Query(
+        "SELECT * FROM channels WHERE id LIKE 'addon:%' AND " +
+            "(name LIKE '%' || :query || '%' OR groupTitle LIKE '%' || :query || '%') " +
+            "ORDER BY sortIndex ASC LIMIT :limit",
+    )
+    fun searchAddonChannels(query: String, limit: Int = 5_000): Flow<List<ChannelEntity>>
+
     @Query("SELECT * FROM channels WHERE id LIKE 'addon:%' AND type = :type ORDER BY sortIndex ASC LIMIT :limit")
     fun observeAddonChannels(type: String, limit: Int = 20_000): Flow<List<ChannelEntity>>
 

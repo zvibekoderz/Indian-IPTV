@@ -55,6 +55,7 @@ import com.indian.iptv.IptvApp
 import com.indian.iptv.R
 import com.indian.iptv.data.Channel
 import com.indian.iptv.data.ContentType
+import com.indian.iptv.data.addon.AddonCatalogCache
 import com.indian.iptv.data.addon.AddonStreamCache
 import com.indian.iptv.data.addon.AddonStreamResolver
 import com.indian.iptv.data.addon.ResolvedStream
@@ -71,15 +72,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-private const val SEARCH_DEBOUNCE_MS = 350L
+private const val SEARCH_DEBOUNCE_MS = 300L
 private const val FINISH_THRESHOLD_MS = 30_000L
 private const val MAX_SEARCH_RESULTS = 300
 private const val MAX_CONTINUE_WATCHING = 60
 private const val MAX_PARALLEL_SEARCHES = 6
 
+/** Identifies one catalogue of one source. */
+private data class CatalogKey(val sourceIndex: Int, val type: String, val id: String)
+
 private data class CatalogHit(
     val sourceIndex: Int,
-    val catalog: StremioAddon.Catalog,
+    val catalog: StremioAddon.Catalog?,
     val meta: StremioAddon.Meta,
 )
 
@@ -96,6 +100,32 @@ private fun contentTypeFor(type: String): ContentType = when (type.trim().lowerc
 }
 
 /**
+ * Local name match for a search term.
+ *
+ * The add-on's server-side `?search=` is unreliable: an "other" catalogue happily
+ * answers `search=udaya` with forty unrelated titles. Every network hit is therefore
+ * filtered against the title name before it is shown. All whitespace-separated words
+ * of the term have to appear, so "udaya hd" still finds "Sun Udaya HD".
+ */
+private fun matchesTerm(name: String, term: String): Boolean {
+    val haystack = name.lowercase()
+    val words = term.lowercase().split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return true
+    return words.all { haystack.contains(it) }
+}
+
+/** Favourites lead, with JIOTV VIP first, then Udaya, then the rest of the Kannada block. */
+private fun favouriteRank(name: String): Int {
+    val text = name.lowercase()
+    return when {
+        listOf("jio vip", "jiotv vip", "vip (jiotv").any { it in text } -> 0
+        listOf("udya", "udaya").any { it in text } -> 1
+        "kannada" in text -> 2
+        else -> 3
+    }
+}
+
+/**
  * Full-grid add-on browser for movie / series / live catalogues exposed by the configured
  * Stremio-compatible add-ons (torrent-backed or otherwise). It reads catalogue metadata
  * directly from the manifest so non-TV types are no longer forced into "movies".
@@ -104,6 +134,9 @@ private fun contentTypeFor(type: String): ContentType = when (type.trim().lowerc
  * Long-press (or the Menu key) opens stream options and the favourite toggle. The channel id
  * is passed to the player, so watch progress survives and can be resumed from the
  * "Continue" filter.
+ *
+ * Search answers from the local database first (instant, every source at once) and then
+ * refines with the add-on's own `?search=` sweep in the background.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -132,6 +165,7 @@ fun AddonsScreen(
     val movieRows by dao.observeAddonChannels(ContentType.MOVIE.name, 5_000).collectAsState(initial = emptyList())
     val seriesRows by dao.observeAddonChannels(ContentType.SERIES.name, 5_000).collectAsState(initial = emptyList())
     val deadUrls by dao.observeDeadAddonUrls().collectAsState(initial = emptyList())
+    val deadSet = remember(deadUrls) { deadUrls.toHashSet() }
     val roomChannels = remember(tvRows, movieRows, seriesRows) {
         (tvRows + movieRows + seriesRows).map { it.toDomain() }
     }
@@ -153,6 +187,15 @@ fun AddonsScreen(
     var searching by remember { mutableStateOf(false) }
     var searchFailed by remember { mutableStateOf(false) }
     var continued by remember { mutableStateOf<List<Channel>>(emptyList()) }
+
+    // Every catalogue listing we already know about, keyed by source + catalogue. Used to
+    // answer a search instantly (locally) before the network sweep refines it.
+    var loadedCatalogs by remember { mutableStateOf<Map<CatalogKey, List<StremioAddon.Meta>>>(emptyMap()) }
+    // Metadata per rendered card, so the poster shape and the direct URL survive a
+    // catalogue reload.
+    var metaByChannelId by remember { mutableStateOf<Map<String, StremioAddon.Meta>>(emptyMap()) }
+    // Channels whose best link is DRM-protected.
+    var drmChannelIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     // Small metadata cache so the continue-watching filter can reconstruct titles that
     // never entered the main channels table (series catalogues, for example).
@@ -179,30 +222,34 @@ fun AddonsScreen(
         )
     }
 
-    // One manifest per configured source. Failed sources are skipped without affecting
-    // any other source or any stored dead-link state.
+    // One manifest per configured source. Every source is fetched in parallel so a single
+    // unreachable URL cannot hold up the others, and a failed source is skipped without
+    // affecting any other source or any stored dead-link state.
     LaunchedEffect(urls) {
         val built = LinkedHashMap<Int, StremioAddon>()
         val found = LinkedHashMap<Int, StremioAddon.Manifest>()
-        urls.forEachIndexed { index, raw ->
-            val addon = StremioAddon.create(raw) ?: return@forEachIndexed
-            runCatching { addon.manifest() }.onSuccess { manifest ->
-                built[index] = addon
-                found[index] = manifest
-            }
+        coroutineScope {
+            urls.mapIndexed { index, raw -> async {
+                val addon = StremioAddon.create(raw) ?: return@async
+                runCatching { addon.manifest() }.onSuccess { manifest ->
+                    built[index] = addon
+                    found[index] = manifest
+                }
+            } }.awaitAll()
         }
         loadedAddons = built
         manifests = found
         metaCache.clear()
         searchHits = emptyList()
-        if (activeIndex !in built) activeIndex = built.keys.firstOrNull() ?: 0
+        val firstSource = built.keys.firstOrNull() ?: 0
+        if (activeIndex !in built) activeIndex = firstSource
         val first = found[activeIndex]?.catalogs?.firstOrNull()
         selectedCatalog = first?.let { activeIndex to it }
     }
 
-    val catalogs: List<Pair<Int, StremioAddon.Catalog>> = manifests.entries
-        .sortedBy { it.key }
-        .flatMap { (index, manifest) -> manifest.catalogs.map { index to it } }
+    val sourceCatalogs: List<Pair<Int, StremioAddon.Catalog>> = remember(manifests, activeIndex) {
+        manifests[activeIndex]?.catalogs?.map { activeIndex to it }.orEmpty()
+    }
 
     LaunchedEffect(selectedCatalog) {
         val current = selectedCatalog
@@ -211,34 +258,92 @@ fun AddonsScreen(
             metas = emptyList()
             return@LaunchedEffect
         }
+        val (index, catalog) = current
         loading = true
         error = null
-        runCatching { addon.catalog(current.second.type, current.second.id) }
-            .onSuccess { metas = it }
-            .onFailure { error = it.message ?: "Couldn't load catalogue" }
+        // Show the cached listing straight away — the add-on REST endpoint is slow and
+        // the previous answer is usually good enough to start browsing.
+        val key = CatalogKey(index, catalog.type, catalog.id)
+        val cached = AddonCatalogCache.catalog(index, catalog.type, catalog.id)
+        if (cached != null) {
+            metas = cached
+            loadedCatalogs = loadedCatalogs + (key to cached)
+        }
+        runCatching { addon.catalog(catalog.type, catalog.id) }
+            .onSuccess { fresh ->
+                metas = fresh
+                loadedCatalogs = loadedCatalogs + (key to fresh)
+                scope.launch { AddonCatalogCache.putCatalog(index, catalog.type, catalog.id, fresh) }
+            }
+            .onFailure {
+                if (cached == null) error = it.message ?: "Couldn't load catalogue"
+            }
         loading = false
     }
 
     // Build lightweight cards from the last-known best stream cache. Resolution is done
     // on demand (OK or long-press) so browsing stays instant. Room rows remain the
     // fallback while the network catalogue is unavailable.
-    LaunchedEffect(metas, selectedCatalog, roomChannels, deadUrls) {
+    LaunchedEffect(metas, selectedCatalog, roomChannels, deadSet) {
         val index = selectedCatalog?.first ?: 0
         val catalog = selectedCatalog?.second
         val fromNetwork = metas.map { channelFromMeta(index, catalog, it) }
-        channels = if (fromNetwork.isNotEmpty()) {
+        val cards = if (fromNetwork.isNotEmpty()) {
             fromNetwork
         } else {
             roomChannels.filter { catalog == null || it.groupTitle == catalog.name }
-        }.filterNot { it.streamUrl in deadUrls }
+        }
+        metaByChannelId = cards.mapNotNull { card ->
+            val ref = AddonStreamResolver.parseChannelId(card.id) ?: return@mapNotNull null
+            val meta = metas.firstOrNull { it.id == ref.metaId } ?: metaCache[card.id]
+            meta?.let { card.id to it }
+        }.toMap()
+        drmChannelIds = cards.filter { card ->
+            val key = AddonStreamCache.keyForChannelId(card.id) ?: return@filter false
+            AddonStreamCache.best(key)?.isDrm == true
+        }.map { it.id }.toSet()
+        channels = cards
     }
 
-    // Real add-on-side search: Stremio puts the term in the catalog path
-    // (`/catalog/{type}/{id}/search={term}.json`). A failed sweep falls back to filtering
-    // the already-loaded catalogue locally, so search still works without a network.
-    LaunchedEffect(query, manifests, loadedAddons) {
-        val term = query.trim()
+    // A channel is hidden only when every link we know for it is dead. A card without a
+    // known stream is not known-dead and stays visible.
+    fun isDead(card: Channel): Boolean {
+        val key = AddonStreamCache.keyForChannelId(card.id)
+        if (key == null) return card.streamUrl != null && card.streamUrl in deadSet
+        val cached = AddonStreamCache.get(key).orEmpty()
+        if (cached.isEmpty()) return card.streamUrl != null && card.streamUrl in deadSet
+        return cached.all { it.url in deadSet }
+    }
+
+    // Instant answer from the catalogues we already loaded and from the local database.
+    val term = query.trim()
+    val localHits: List<CatalogHit> = remember(term, loadedCatalogs, manifests) {
         if (term.isEmpty()) {
+            emptyList()
+        } else {
+            loadedCatalogs.flatMap { (key, list) ->
+                val catalog = manifests[key.sourceIndex]?.catalogs?.firstOrNull {
+                    it.id == key.id && it.type == key.type
+                }
+                list.filter { matchesTerm(it.name, term) }
+                    .map { CatalogHit(key.sourceIndex, catalog, it) }
+            }
+        }
+    }
+    val dbRows by remember(term) {
+        if (term.isEmpty()) {
+            kotlinx.coroutines.flow.flowOf(emptyList<com.indian.iptv.data.db.ChannelEntity>())
+        } else {
+            dao.searchAddonChannels(term)
+        }
+    }.collectAsState(initial = emptyList())
+
+    // Real add-on-side search: Stremio puts the term in the catalog path
+    // (`/catalog/{type}/{id}/search={term}.json`). The server's answer is filtered by
+    // title name locally, because several "other" catalogues answer with unrelated rows.
+    LaunchedEffect(query, manifests, loadedAddons) {
+        val currentTerm = query.trim()
+        if (currentTerm.isEmpty()) {
             searching = false
             searchFailed = false
             searchHits = emptyList()
@@ -249,29 +354,55 @@ fun AddonsScreen(
         searchFailed = false
         try {
             val permits = Semaphore(MAX_PARALLEL_SEARCHES)
+            val allCatalogs = manifests.entries
+                .sortedBy { it.key }
+                .flatMap { (index, manifest) -> manifest.catalogs.map { index to it } }
             val hits = coroutineScope {
-                catalogs.map { (index, catalog) ->
+                allCatalogs.map { (index, catalog) ->
                     async {
                         permits.withPermit {
                             val addon = loadedAddons[index]
                                 ?: return@withPermit emptyList<CatalogHit>()
-                            runCatching { addon.catalog(catalog.type, catalog.id, term) }
-                                .getOrDefault(emptyList<StremioAddon.Meta>())
-                                .map { CatalogHit(index, catalog, it) }
+                            val cached = AddonCatalogCache.search(index, catalog.type, catalog.id, currentTerm)
+                            val remote = runCatching {
+                                addon.catalog(catalog.type, catalog.id, currentTerm)
+                            }.getOrDefault(emptyList<StremioAddon.Meta>())
+                            if (remote.isNotEmpty()) {
+                                scope.launch {
+                                    AddonCatalogCache.putSearch(
+                                        index, catalog.type, catalog.id, currentTerm, remote,
+                                    )
+                                }
+                            }
+                            val merged = (cached.orEmpty() + remote)
+                                .distinctBy { it.id }
+                                // The add-on returns titles that do not match the term.
+                                .filter { matchesTerm(it.name, currentTerm) }
+                            merged.map { CatalogHit(index, catalog, it) }
                         }
                     }
                 }.awaitAll().flatten()
             }
             searchHits = hits
                 .distinctBy { hit ->
-                    val type = contentTypeFor(hit.meta.type.ifEmpty { hit.catalog.type })
+                    val type = contentTypeFor(hit.meta.type.ifEmpty { hit.catalog?.type.orEmpty() })
                     "${hit.sourceIndex}:${type.name}:${hit.meta.id}"
                 }
                 .take(MAX_SEARCH_RESULTS)
-            searchFailed = hits.isEmpty() && channels.isNotEmpty()
+            searchFailed = hits.isEmpty() && localHits.isEmpty() && dbRows.isEmpty()
         } finally {
             searching = false
         }
+    }
+
+    // Keep the metadata of search hits too, so a search result keeps its poster shape
+    // and its direct (proxy-free) URL.
+    LaunchedEffect(searchHits, localHits) {
+        val extra = (searchHits + localHits).mapNotNull { hit ->
+            val type = contentTypeFor(hit.meta.type.ifEmpty { hit.catalog?.type.orEmpty() })
+            "addon:${hit.sourceIndex}:${type.name}:${hit.meta.id}" to hit.meta
+        }.toMap()
+        if (extra.isNotEmpty()) metaByChannelId = metaByChannelId + extra
     }
 
     // Continue watching is driven by watch_progress rows whose ids are stable add-on ids.
@@ -310,27 +441,39 @@ fun AddonsScreen(
             )
         }
     }
-    val searchChannels = remember(searchHits, deadUrls) {
-        searchHits.map { channelFromMeta(it.sourceIndex, it.catalog, it.meta) }
-            .filterNot { it.streamUrl in deadUrls }
+
+    // Search results come from three places: the local database (every imported source),
+    // the catalogues we already have in memory, and the add-on's own search endpoint.
+    val searchCards: List<Channel> = remember(searchHits, localHits, dbRows, deadSet) {
+        val merged = LinkedHashMap<String, Channel>()
+        dbRows.forEach { row ->
+            val card = row.toDomain()
+            merged[card.id] = card
+        }
+        localHits.forEach { hit ->
+            val card = channelFromMeta(hit.sourceIndex, hit.catalog, hit.meta)
+            merged[card.id] = card
+        }
+        searchHits.forEach { hit ->
+            val card = channelFromMeta(hit.sourceIndex, hit.catalog, hit.meta)
+            merged[card.id] = card
+        }
+        merged.values.toList()
     }
 
-    val term = query.trim()
-    val catalogMatched = term.isNotEmpty() && !searchFailed && searchChannels.isNotEmpty()
-    val source = when {
-        catalogMatched -> searchChannels
-        else -> channels
-    }
+    val source = if (term.isNotEmpty()) searchCards else channels
     val visible = when {
         continueOnly -> continued
         favouritesOnly -> source.filter { it.id in favouriteIds }
         else -> source
     }
-        .filterNot { it.streamUrl in deadUrls }
-        .filter {
-            catalogMatched || term.isEmpty() ||
-                it.name.contains(term, ignoreCase = true) ||
-                it.groupTitle?.contains(term, ignoreCase = true) == true
+        .filterNot { isDead(it) }
+        .let { list ->
+            if (favouritesOnly) {
+                list.sortedBy { favouriteRank(it.name) }
+            } else {
+                list
+            }
         }
 
     fun resumeMsFor(channel: Channel): Long = progressById[channel.id]?.positionMs ?: 0L
@@ -356,19 +499,19 @@ fun AddonsScreen(
         }
         scope.launch {
             loading = true
-            val addon = loadedAddons[selectedCatalog?.first] ?: loadedAddons.values.firstOrNull()
-            if (addon == null) {
-                loading = false
-                return@launch
-            }
             val ref = AddonStreamResolver.parseChannelId(channel.id)
-            if (ref == null) {
+            val addon = loadedAddons[ref?.sourceIndex] ?: loadedAddons.values.firstOrNull()
+            if (addon == null || ref == null) {
                 loading = false
                 return@launch
             }
+            val known = metaByChannelId[channel.id]
             val meta = StremioAddon.Meta(
                 id = ref.metaId, type = ref.type.lowercase(), name = channel.name,
                 poster = channel.logoUrl, background = null, description = null, releaseInfo = null,
+                posterShape = known?.posterShape,
+                directUrl = known?.directUrl,
+                isDrm = known?.isDrm == true,
             )
             var best = app.addonStreamResolver.resolve(
                 addon, ref.sourceIndex, ref.type, meta, force = false,
@@ -378,9 +521,11 @@ fun AddonsScreen(
                 val direct = runCatching { addon.streams(meta.type, meta.id) }
                     .getOrDefault(emptyList())
                     .filter { it.url.startsWith("http") && it.url !in dead }
-                    .maxByOrNull {
-                        AddonStreamResolver.qualityOf(it.label, it.url).first
-                    }
+                    .sortedWith(
+                        compareByDescending<StremioAddon.Stream> { !it.isDrm }
+                            .thenByDescending { AddonStreamResolver.qualityOf(it.label, it.url).first },
+                    )
+                    .firstOrNull()
                 if (direct != null) {
                     val (rank, label) = AddonStreamResolver.qualityOf(direct.label, direct.url)
                     best = ResolvedStream(
@@ -389,11 +534,18 @@ fun AddonsScreen(
                         qualityLabel = label,
                         qualityRank = rank,
                         latencyMs = -1L,
+                        isDrm = direct.isDrm,
                     )
                 }
             }
             loading = false
             if (best != null) {
+                // Remember the choice: the next tap starts instantly and a DRM link is
+                // never mistaken for a broken one. An existing list is kept as-is so the
+                // fallback candidates survive.
+                if (AddonStreamCache.get(key).isNullOrEmpty()) {
+                    AddonStreamCache.put(key, listOf(best))
+                }
                 onPlay(best.url, channel.name, streamHeaders(best), channel.id, resumeMs)
             } else {
                 error = "No working direct stream found for ${channel.name}"
@@ -407,9 +559,13 @@ fun AddonsScreen(
         scope.launch {
             val ref = AddonStreamResolver.parseChannelId(channel.id) ?: return@launch
             val addon = loadedAddons[ref.sourceIndex] ?: return@launch
+            val known = metaByChannelId[channel.id]
             val meta = StremioAddon.Meta(
                 id = ref.metaId, type = ref.type.lowercase(), name = channel.name,
                 poster = channel.logoUrl, background = null, description = null, releaseInfo = null,
+                posterShape = known?.posterShape,
+                directUrl = known?.directUrl,
+                isDrm = known?.isDrm == true,
             )
             val streams = app.addonStreamResolver.resolve(addon, ref.sourceIndex, ref.type, meta, force = true)
             optionsStreams = streams
@@ -482,7 +638,7 @@ fun AddonsScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { androidx.compose.material3.Text("Search add-on catalogues") },
+                    label = { androidx.compose.material3.Text("Search all add-ons") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(0.5f),
                 )
@@ -512,19 +668,40 @@ fun AddonsScreen(
             }
             Spacer(Modifier.height(10.dp))
 
-            if (catalogs.isNotEmpty()) {
+            // One chip per configured source, so it is always clear which add-on the
+            // catalogue below belongs to.
+            if (manifests.size > 1) {
                 TvLazyRow(
                     contentPadding = PaddingValues(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    rowItemsIndexed(catalogs) { _, (sourceIndex, catalog) ->
+                    rowItemsIndexed(manifests.entries.sortedBy { it.key }) { _, entry ->
+                        val index = entry.key
+                        FilterPill(
+                            entry.value.name.ifBlank { "Add-on ${index + 1}" },
+                            activeIndex == index,
+                        ) {
+                            activeIndex = index
+                            selectedCatalog = entry.value.catalogs.firstOrNull()?.let { index to it }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+
+            // The catalogue rail only lists the active source. Flattening all sources
+            // into one rail made it unusable on a TV remote.
+            if (sourceCatalogs.isNotEmpty()) {
+                TvLazyRow(
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    rowItemsIndexed(sourceCatalogs) { _, (sourceIndex, catalog) ->
                         val active = selectedCatalog?.first == sourceIndex &&
                             selectedCatalog?.second?.id == catalog.id
-                        FilterPill(
-                            "${manifests[sourceIndex]?.name ?: "Add-on"} · ${catalog.name} · ${catalog.type}",
-                            active,
-                        ) {
+                        FilterPill("${catalog.name} · ${catalog.type}", active) {
                             selectedCatalog = sourceIndex to catalog
                         }
                     }
@@ -537,7 +714,7 @@ fun AddonsScreen(
             }
             if (term.isNotEmpty() && searchFailed) {
                 Text(
-                    "Add-on search unavailable — showing matching loaded titles.",
+                    "No matching titles — the add-on search returned nothing for \"$term\".",
                     style = MaterialTheme.typography.bodySmall,
                     color = IptvPalette.TextSecondary,
                 )
@@ -560,6 +737,9 @@ fun AddonsScreen(
                         PosterCard(
                             channel = channel,
                             progressFraction = progressById[channel.id]?.fraction,
+                            landscape = metaByChannelId[channel.id]?.posterShape
+                                ?.equals("landscape", ignoreCase = true) == true,
+                            badge = if (channel.id in drmChannelIds) "DRM" else null,
                             onClick = { play(channel) },
                             onLongClick = { showOptions(channel) },
                         )
@@ -609,44 +789,78 @@ fun AddonsScreen(
                         optionsStreams.take(6).forEach { stream ->
                             val isBest = stream.url == optionsStreams.first().url
                             var focused by remember(stream.url) { mutableStateOf(false) }
-                            Surface(
-                                onClick = {
-                                    onPlay(
-                                        stream.url,
-                                        channel.name,
-                                        streamHeaders(stream),
-                                        channel.id,
-                                        resumeMsFor(channel),
-                                    )
-                                    optionsFor = null
-                                },
-                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-                                colors = ClickableSurfaceDefaults.colors(
-                                    containerColor = if (isBest) IptvPalette.SurfaceLift else IptvPalette.SurfaceElevated,
-                                    focusedContainerColor = IptvPalette.Accent,
-                                    contentColor = IptvPalette.TextPrimary,
-                                    focusedContentColor = Color.White,
-                                ),
-                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp)
-                                    .onFocusChanged { focused = it.isFocused }
-                                    .tvFocus(focused, RoundedCornerShape(8.dp)),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
-                                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Surface(
+                                    onClick = {
+                                        onPlay(
+                                            stream.url,
+                                            channel.name,
+                                            streamHeaders(stream),
+                                            channel.id,
+                                            resumeMsFor(channel),
+                                        )
+                                        optionsFor = null
+                                    },
+                                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = if (isBest) IptvPalette.SurfaceLift else IptvPalette.SurfaceElevated,
+                                        focusedContainerColor = IptvPalette.Accent,
+                                        contentColor = IptvPalette.TextPrimary,
+                                        focusedContentColor = Color.White,
+                                    ),
+                                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .onFocusChanged { focused = it.isFocused }
+                                        .tvFocus(focused, RoundedCornerShape(8.dp)),
                                 ) {
-                                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                    Text(
-                                        "${stream.qualityLabel} · ${stream.latencyMs} ms${if (isBest) " · best" else ""}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.PlayArrow,
+                                            null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            buildString {
+                                                append(stream.qualityLabel)
+                                                append(" · ")
+                                                append(stream.latencyMs)
+                                                append(" ms")
+                                                if (isBest) append(" · best")
+                                                if (stream.isDrm) append(" · DRM")
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
+                                // Per-link dead toggle: the user picks the exact link that
+                                // is broken instead of the app guessing which one failed.
+                                DeadToggle(
+                                    dead = stream.url in deadSet,
+                                    onToggle = {
+                                        scope.launch {
+                                            if (stream.url in deadSet) {
+                                                app.addonStreamResolver.unmarkDead(stream.url)
+                                            } else {
+                                                app.addonStreamResolver.markDead(
+                                                    stream.url, channel.id, "Marked by user",
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
                             }
                         }
                     }
@@ -661,16 +875,50 @@ fun AddonsScreen(
                             Text(if (channel.id in favouriteIds) "Unmark favourite" else "Mark favourite")
                         }
                         Button(onClick = {
-                            optionsStreams.firstOrNull()?.url?.let { url ->
-                                scope.launch { app.addonStreamResolver.markDead(url, channel.id, "Marked by user") }
+                            // Mark every known link of this channel dead in one go.
+                            val urls = AddonStreamCache.get(AddonStreamCache.keyForChannelId(channel.id).orEmpty())
+                                .orEmpty().map { it.url }
+                            scope.launch {
+                                urls.forEach {
+                                    app.addonStreamResolver.markDead(it, channel.id, "Marked by user")
+                                }
                             }
                             optionsFor = null
-                        }) { Text("Mark dead") }
+                        }) { Text("Mark all dead") }
                     }
                     Button(onClick = { optionsFor = null }) { Text("Close") }
                 }
             }
         }
+    }
+}
+
+/** Small cross button that blacklists (or restores) one specific stream link. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun DeadToggle(dead: Boolean, onToggle: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = onToggle,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (dead) IptvPalette.AccentDeep else IptvPalette.SurfaceLift,
+            focusedContainerColor = IptvPalette.Accent,
+            contentColor = Color.White,
+            focusedContentColor = Color.White,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        modifier = Modifier
+            .size(42.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, shape),
+    ) {
+        Text(
+            if (dead) "↺" else "✕",
+            style = MaterialTheme.typography.labelLarge.copy(color = Color.White),
+            modifier = Modifier.align(Alignment.Center),
+        )
     }
 }
 

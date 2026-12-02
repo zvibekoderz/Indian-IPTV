@@ -56,10 +56,12 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.indian.iptv.IptvApp
+import com.indian.iptv.data.addon.AddonStreamResolver
 import com.indian.iptv.data.addon.BridgeTvCache
 import com.indian.iptv.data.addon.StremioAddon
 import com.indian.iptv.data.addon.StreamProbe
 import com.indian.iptv.data.addon.WorkingChannel
+import com.indian.iptv.data.db.toDomain
 import com.indian.iptv.ui.theme.FocusStyle
 import com.indian.iptv.ui.theme.IptvPalette
 import com.indian.iptv.ui.theme.tvFocus
@@ -486,12 +488,53 @@ fun BridgeTvScreen(
         }
     }
 
-    val visibleResults = remember(entries, bridgeFavourites, showFavouritesOnly) {
-        if (showFavouritesOnly) {
-            entries.filter { it.meta.id in bridgeFavourites }
+    // Global search: a typed query always searches every imported add-on channel in the
+    // local database, not just the catalogue that happens to be open.
+    val globalSearchRows by remember(query) {
+        if (query.isBlank()) {
+            kotlinx.coroutines.flow.flowOf(emptyList<com.indian.iptv.data.db.ChannelEntity>())
         } else {
-            entries
+            app.database.channelDao().searchAddonChannels(query.trim())
         }
+    }.collectAsState(initial = emptyList())
+
+    val globalEntries = remember(globalSearchRows) {
+        globalSearchRows.map { row ->
+            val ch = row.toDomain()
+            val headers = buildMap {
+                ch.userAgent?.let { put("User-Agent", it) }
+                ch.referrer?.let { put("Referer", it) }
+            }
+            // The add-on id is "addon:<source>:<TYPE>:<metaId>" and the meta id itself
+            // may contain colons (the add-on's own base64 payload), so it has to be
+            // parsed rather than cut at the last separator.
+            val ref = AddonStreamResolver.parseChannelId(ch.id)
+            ChannelEntry(
+                meta = StremioAddon.Meta(
+                    id = ref?.metaId ?: ch.id.substringAfterLast(':'),
+                    type = ref?.type?.lowercase() ?: ch.type.name.lowercase(),
+                    name = ch.name,
+                    poster = ch.logoUrl,
+                    background = null,
+                    description = null,
+                    releaseInfo = null,
+                ),
+                catalogName = ch.groupTitle.orEmpty(),
+                state = if (ch.streamUrl != null) ProbeState.WORKING else ProbeState.PENDING,
+                stream = ch.streamUrl?.let { StremioAddon.Stream(it, ch.name, headers) },
+                discriminator = "#${ref?.sourceIndex ?: 0}",
+            )
+        }
+    }
+
+    val visibleResults = remember(entries, globalEntries, query, bridgeFavourites, showFavouritesOnly) {
+        val source = if (query.isNotBlank()) globalEntries else entries
+        val filtered = if (showFavouritesOnly) {
+            source.filter { it.meta.id in bridgeFavourites }
+        } else {
+            source
+        }
+        sortForDisplay(filtered, bridgeFavourites)
     }
 
     /** Hand a resolved stream to the player, keeping the add-on's playback headers. */
@@ -923,8 +966,13 @@ private data class ChannelEntry(
     val catalogName: String,
     val state: ProbeState,
     val stream: StremioAddon.Stream? = null,
+    /**
+     * Extra text that keeps the row identity unique when the same title exists in
+     * more than one add-on source (the catalogue name alone is not enough).
+     */
+    val discriminator: String = "",
 ) {
-    val id: String get() = "$catalogName|${meta.type}|${meta.id}"
+    val id: String get() = "$catalogName|${meta.type}|${meta.id}$discriminator"
 }
 
 private enum class ProbeState { PENDING, WORKING }

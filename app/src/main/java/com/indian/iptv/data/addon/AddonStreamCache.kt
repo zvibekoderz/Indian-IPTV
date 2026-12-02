@@ -20,6 +20,12 @@ data class ResolvedStream(
     val qualityRank: Int,
     val latencyMs: Long,
     val checkedAt: Long = System.currentTimeMillis(),
+    /**
+     * True when the stream is DRM-protected. Such a link is reachable but cannot be
+     * decrypted by the bundled player, so it is ranked below a clear stream and is
+     * never written to the dead-link store (the link itself is not broken).
+     */
+    val isDrm: Boolean = false,
 ) {
     val userAgent: String? get() = headers.entries.firstOrNull {
         it.key.equals("User-Agent", ignoreCase = true)
@@ -73,6 +79,11 @@ object AddonStreamCache {
     fun nextAfter(key: String, failedUrl: String): ResolvedStream? =
         get(key)?.firstOrNull { it.url != failedUrl }
 
+    /** True when this URL is a known DRM-protected stream. */
+    fun isDrm(url: String): Boolean = cache.values.any { entry ->
+        entry.streams.any { it.url == url && it.isDrm }
+    }
+
     fun put(key: String, streams: List<ResolvedStream>) {
         if (streams.isEmpty()) {
             cache.remove(key)
@@ -110,7 +121,8 @@ object AddonStreamCache {
                         .put("qualityLabel", s.qualityLabel)
                         .put("qualityRank", s.qualityRank)
                         .put("latencyMs", s.latencyMs)
-                        .put("checkedAt", s.checkedAt),
+                        .put("checkedAt", s.checkedAt)
+                        .put("isDrm", s.isDrm),
                 )
             }
             root.put(key, JSONObject().put("at", entry.at).put("streams", arr))
@@ -145,6 +157,7 @@ object AddonStreamCache {
             qualityRank = optInt("qualityRank"),
             latencyMs = optLong("latencyMs"),
             checkedAt = optLong("checkedAt").takeIf { it > 0 } ?: System.currentTimeMillis(),
+            isDrm = optBoolean("isDrm"),
         )
     }
 

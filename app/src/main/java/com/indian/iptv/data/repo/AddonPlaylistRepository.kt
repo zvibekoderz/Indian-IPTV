@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import com.indian.iptv.data.Channel
 import com.indian.iptv.data.ContentType
+import com.indian.iptv.data.addon.AddonCatalogCache
 import com.indian.iptv.data.addon.AddonStreamCache
 import com.indian.iptv.data.addon.AddonStreamResolver
 import com.indian.iptv.data.addon.StremioAddon
@@ -58,7 +59,10 @@ class AddonPlaylistRepository(
             manifest.catalogs.forEach catalogs@{ catalog ->
                 val contentType = when (catalog.type.lowercase()) {
                     "tv", "live" -> ContentType.TV
-                    "movie", "movies" -> ContentType.MOVIE
+                    // "other" is what most public add-ons use for their movie and
+                    // OTT catalogues (Hotstar, Netflix, Prime Video, MovieBoxIN…).
+                    // Folding it into MOVIE makes those rows reachable at all.
+                    "movie", "movies", "other" -> ContentType.MOVIE
                     // Series need a season/episode mapper; defer until that exists.
                     else -> return@catalogs
                 }
@@ -70,6 +74,13 @@ class AddonPlaylistRepository(
                         .getOrDefault(emptyList())
                     if (metas.isNotEmpty()) return@repeat
                     delay(CATALOG_RETRY_DELAY_MS)
+                }
+                if (metas.isEmpty()) {
+                    // The add-on is down: fall back to the last good listing so the
+                    // catalogue stays browsable instead of disappearing.
+                    metas = AddonCatalogCache.catalog(index, catalog.type, catalog.id).orEmpty()
+                } else {
+                    AddonCatalogCache.putCatalog(index, catalog.type, catalog.id, metas)
                 }
 
                 metas.forEach metas@{ meta ->

@@ -2385,10 +2385,17 @@ internal fun PosterCard(
     onBlurred: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     isNew: Boolean = false,
+    /** Add-ons publish wide artwork for many titles; render it in its own shape. */
+    landscape: Boolean = false,
+    /** Short label drawn on the card, e.g. "DRM" for a protected stream. */
+    badge: String? = null,
 ) {
+    val cardWidth = 168.dp
+    // A wide card keeps the same grid cell width so mixed rows still line up.
+    val cardHeight = if (landscape) 96.dp else 252.dp
     FocusableCard(
-        width = 168.dp,
-        height = 252.dp,
+        width = cardWidth,
+        height = cardHeight,
         onClick = onClick,
         onLongClick = onLongClick,
         focusRequester = focusRequester,
@@ -2412,11 +2419,18 @@ internal fun PosterCard(
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                 )
             }
+            if (badge != null) {
+                Badge(
+                    text = badge,
+                    container = IptvPalette.AccentDeep.copy(alpha = 0.95f),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                )
+            }
             if (channel.logoUrl != null) {
                 AsyncImage(
                     model = channel.logoUrl,
                     contentDescription = channel.name,
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (landscape) ContentScale.Fit else ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -2445,7 +2459,7 @@ internal fun PosterCard(
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.6f to Color.Transparent,
+                            if (landscape) 0.45f else 0.6f to Color.Transparent,
                             1f to IptvPalette.BackgroundDeep.copy(alpha = 0.92f),
                         )
                     )
@@ -2454,12 +2468,19 @@ internal fun PosterCard(
                 text = channel.name,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.labelMedium.copy(
+                    .padding(
+                        horizontal = if (landscape) 8.dp else 12.dp,
+                        vertical = if (landscape) 5.dp else 10.dp,
+                    ),
+                style = (if (landscape) {
+                    MaterialTheme.typography.labelSmall
+                } else {
+                    MaterialTheme.typography.labelMedium
+                }).copy(
                     fontWeight = FontWeight.Bold,
                     color = if (focused) Color.White else IptvPalette.TextPrimary,
                 ),
-                maxLines = 2,
+                maxLines = if (landscape) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (progressFraction != null && progressFraction > 0f) {
