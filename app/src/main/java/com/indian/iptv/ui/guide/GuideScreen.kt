@@ -51,6 +51,8 @@ import com.indian.iptv.data.db.ProgrammeEntity
 import com.indian.iptv.ui.channels.CategoryItem
 import com.indian.iptv.ui.theme.FocusStyle
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassContainerColor
+import com.indian.iptv.ui.theme.glassSurface
 import com.indian.iptv.ui.theme.tvFocus
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -181,7 +183,10 @@ fun GuideScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 28.dp)
-                    .background(IptvPalette.SurfaceElevated, RoundedCornerShape(999.dp))
+                    .glassSurface(
+                        shape = RoundedCornerShape(999.dp),
+                        fallback = IptvPalette.SurfaceElevated,
+                    )
                     .padding(horizontal = 22.dp, vertical = 12.dp),
             )
         }
@@ -212,13 +217,14 @@ private fun TimeButton(label: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated,
+            containerColor = glassContainerColor(IptvPalette.SurfaceElevated),
             contentColor = IptvPalette.TextSecondary,
             focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
+            .glassSurface(shape, fallback = null)
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, FocusStyle.ChipScale),
     ) {
@@ -336,7 +342,9 @@ private fun GuideCell(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (live) IptvPalette.SurfaceElevated else IptvPalette.SurfaceLift,
+            containerColor = glassContainerColor(
+                if (live) IptvPalette.SurfaceElevated else IptvPalette.SurfaceLift,
+            ),
             contentColor = when {
                 live -> IptvPalette.TextPrimary
                 dimmed -> IptvPalette.TextTertiary
@@ -348,6 +356,7 @@ private fun GuideCell(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = modifier
             .fillMaxHeight()
+            .glassSurface(shape, fallback = null)
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, focusedScale = 1f),
     ) {

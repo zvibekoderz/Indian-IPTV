@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -106,6 +107,10 @@ import com.indian.iptv.data.tmdb.TmdbCatalogueMatcher
 import com.indian.iptv.data.tmdb.TmdbClient
 import com.indian.iptv.ui.theme.FocusStyle
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.LocalGlassEnabled
+import com.indian.iptv.ui.theme.glassBackground
+import com.indian.iptv.ui.theme.glassContainerColor
+import com.indian.iptv.ui.theme.glassSurface
 import com.indian.iptv.ui.theme.tvFocus
 
 /**
@@ -216,6 +221,10 @@ fun ChannelsScreen(
 
 @Composable
 private fun AmbientBackdrop() {
+    // When the glass layer is on we add a couple of soft accent blooms behind the
+    // content. The frosted panels are translucent, so they need something colourful
+    // underneath to refract — without this the glass reads as flat grey.
+    val glass = LocalGlassEnabled.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -228,7 +237,38 @@ private fun AmbientBackdrop() {
                     radius = 1600f,
                 )
             )
-    )
+    ) {
+        if (glass) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                IptvPalette.Accent.copy(alpha = 0.22f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(120f, 120f),
+                            radius = 900f,
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                IptvPalette.AccentSoft.copy(alpha = 0.14f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(1400f, 700f),
+                            radius = 1100f,
+                        )
+                    )
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -487,8 +527,10 @@ private fun KeyHintStrip(
     Row(
         modifier = modifier
             .padding(horizontal = 48.dp, vertical = 12.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(IptvPalette.SurfaceElevated.copy(alpha = 0.65f))
+            .glassSurface(
+                shape = RoundedCornerShape(999.dp),
+                fallback = IptvPalette.SurfaceElevated.copy(alpha = 0.65f),
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -585,6 +627,7 @@ private fun RailsView(
             else -> {
                 val leadingTitles = setOf(
                     ChannelsUiState.CONTINUE_WATCHING,
+                    ChannelsUiState.RECENTLY_PLAYED,
                     ChannelsUiState.POPULAR_NOW,
                     ChannelsUiState.MY_LIST,
                     ChannelsUiState.FAVORITES,
@@ -630,7 +673,7 @@ private fun RailsView(
                         newIds = state.newlyAddedIds,
                         onPlay = { ch ->
                             if (rail.isDirectPlay) {
-                                // "Verder kijken": skip the detail screen; auto-resume.
+                                // "Continue Watching": skip the detail screen; auto-resume.
                                 onPlayDirect(ch)
                             } else {
                                 val list = rail.channels.filter { it.streamUrl != null }
@@ -671,7 +714,7 @@ private fun RailsView(
                         newIds = state.newlyAddedIds,
                         onPlay = { ch ->
                             if (rail.isDirectPlay) {
-                                // "Verder kijken": skip the detail screen; auto-resume.
+                                // "Continue Watching": skip the detail screen; auto-resume.
                                 onPlayDirect(ch)
                             } else {
                                 val list = rail.channels.filter { it.streamUrl != null }
@@ -782,12 +825,13 @@ private fun VoiceSearchButton(onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated,
+            containerColor = glassContainerColor(IptvPalette.SurfaceElevated),
             contentColor = IptvPalette.TextSecondary,
             focusedContainerColor = IptvPalette.Accent,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        modifier = Modifier.glassSurface(RoundedCornerShape(999.dp), fallback = null),
     ) {
         Icon(
             imageVector = Icons.Filled.Mic,
@@ -844,12 +888,14 @@ private fun RecentChip(label: String, subtle: Boolean = false, onClick: () -> Un
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (subtle) Color.Transparent else IptvPalette.SurfaceElevated,
+            containerColor = if (subtle) Color.Transparent else glassContainerColor(IptvPalette.SurfaceElevated),
             contentColor = if (subtle) IptvPalette.TextTertiary else IptvPalette.TextSecondary,
             focusedContainerColor = IptvPalette.Accent,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        modifier = Modifier
+            .then(if (subtle) Modifier else Modifier.glassSurface(RoundedCornerShape(999.dp), fallback = null)),
     ) {
         Text(
             text = label,
@@ -959,7 +1005,7 @@ private fun ManageFavoritesView(
     // channels and categories.
     val tvChannels = state.channels
     val categories = state.categories
-    // null means "Alle"; default to first real category so the user doesn't face 26k items.
+    // null means "All"; default to first real category so the user doesn't face 26k items.
     var selectedCat by remember(categories) { mutableStateOf(categories.firstOrNull()) }
 
     val visible = remember(selectedCat, tvChannels) {
@@ -967,6 +1013,19 @@ private fun ManageFavoritesView(
         else tvChannels.filter { it.groupTitle == selectedCat }
     }
     val star = stringResource(R.string.favorites_marker)
+
+    // BACK unwinds one step at a time: drop the channel that is being moved, then leave
+    // the ordering mode, then leave the manage screen.
+    BackHandler {
+        when {
+            movingId != null -> movingId = null
+            orderMode -> {
+                orderMode = false
+                selectedCat = categories.firstOrNull()
+            }
+            else -> onDone()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -999,7 +1058,10 @@ private fun ManageFavoritesView(
                 modifier = Modifier
                     .width(320.dp)
                     .fillMaxHeight()
-                    .background(IptvPalette.SurfaceElevated, RoundedCornerShape(14.dp))
+                    .glassSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        fallback = IptvPalette.SurfaceElevated,
+                    )
                     .padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -1038,12 +1100,10 @@ private fun ManageFavoritesView(
             Spacer(Modifier.width(16.dp))
 
             if (orderMode) {
-                // Set equality ignores iteration order, so a reorder would keep the cached
-                // list stale. Key the remember on the ordered List instead.
-                val favoriteOrder = state.favoriteIds.toList()
-                val favs = remember(favoriteOrder, tvChannels) {
-                    inFavoriteOrder(tvChannels, favoriteOrder)
-                }
+                // The favourite list comes straight from the favourites table, in the
+                // user's own order. Deriving it from the (capped) channel list would
+                // hide favourites that fall outside that window.
+                val favs = state.favoriteChannels
                 if (favs.isEmpty()) {
                     Box(
                         modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -1057,6 +1117,28 @@ private fun ManageFavoritesView(
                     }
                 } else {
                     val orderListState = androidx.tv.foundation.lazy.list.rememberTvLazyListState()
+                    // Keep the channel that is being moved on screen.
+                    //
+                    // Without this the list stays put while an item is "picked up", so a
+                    // channel could only ever be moved inside the visible window — the
+                    // classic "reorder does not work" complaint. The index changes after
+                    // every move (the row is written back to the database), so this
+                    // effect re-runs and follows the row to its new position.
+                    LaunchedEffect(favs, movingId) {
+                        val id = movingId ?: return@LaunchedEffect
+                        val index = favs.indexOfFirst { it.id == id }
+                        if (index < 0) return@LaunchedEffect
+                        val layout = orderListState.layoutInfo
+                        val visibleIndices = layout.visibleItemsInfo.map { it.index }
+                        if (index !in visibleIndices) {
+                            // Scroll just far enough to bring the row back into view
+                            // instead of snapping it to the top of the viewport.
+                            val first = visibleIndices.minOrNull() ?: 0
+                            val size = visibleIndices.size
+                            val target = if (index < first) index else (index - size + 1).coerceAtLeast(0)
+                            runCatching { orderListState.animateScrollToItem(target) }
+                        }
+                    }
                     TvLazyColumn(
                         state = orderListState,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -1079,7 +1161,8 @@ private fun ManageFavoritesView(
                                             if (index < favs.lastIndex) onMoveFavorite(ch.id, +1)
                                             true
                                         }
-                                        android.view.KeyEvent.KEYCODE_BACK -> {
+                                        android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                                        android.view.KeyEvent.KEYCODE_ENTER -> {
                                             movingId = null
                                             true
                                         }
@@ -1090,6 +1173,7 @@ private fun ManageFavoritesView(
                                 ChannelListRow(
                                     channel = ch,
                                     trailing = if (moving) "\u2195" else "${index + 1}",
+                                    highlighted = moving,
                                     onClick = { movingId = if (moving) null else ch.id },
                                 )
                             }
@@ -1134,6 +1218,8 @@ private fun ChannelListRow(
     channel: Channel,
     trailing: String?,
     nowPlaying: String? = null,
+    /** Draws the row in the accent colour — used for the channel being reordered. */
+    highlighted: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -1143,7 +1229,7 @@ private fun ChannelListRow(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated,
+            containerColor = if (highlighted) IptvPalette.Accent.copy(alpha = 0.28f) else IptvPalette.SurfaceElevated,
             contentColor = IptvPalette.TextPrimary,
             focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -1255,10 +1341,21 @@ private fun TopBar(
     searchActive: Boolean = false,
     onFocusChanged: (Boolean) -> Unit = {},
 ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 12.dp)
+            // The top bar floats over the ambient backdrop, so it is a glass strip:
+            // translucent, with a bright rim along its lower edge.
+            .glassSurface(
+                shape = RoundedCornerShape(22.dp),
+                fallback = Color.Transparent,
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 48.dp, vertical = 20.dp)
             .onFocusChanged { onFocusChanged(it.hasFocus) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1312,6 +1409,7 @@ private fun TopBar(
             onClick = onRefresh,
         )
     }
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -1337,16 +1435,18 @@ private fun SourceStatusPill(
             }
         }
     }
+    val pillShape = RoundedCornerShape(999.dp)
     Surface(
         onClick = { if (!refreshing) onClick() },
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(pillShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.6f),
+            containerColor = glassContainerColor(IptvPalette.SurfaceElevated.copy(alpha = 0.6f)),
             contentColor = color,
             focusedContainerColor = IptvPalette.SurfaceElevated,
             focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        modifier = Modifier.glassSurface(pillShape),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1380,11 +1480,12 @@ private fun ProfileChip(name: String, colorArgb: Int?, emoji: String?, onClick: 
         label = "profile-scale",
     )
     // Initial letter rendered in the accent color as a tiny avatar circle.
+    val pillShape = RoundedCornerShape(999.dp)
     Surface(
         onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(pillShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.6f),
+            containerColor = glassContainerColor(IptvPalette.SurfaceElevated.copy(alpha = 0.6f)),
             contentColor = IptvPalette.TextSecondary,
             focusedContainerColor = IptvPalette.SurfaceElevated,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -1392,6 +1493,7 @@ private fun ProfileChip(name: String, colorArgb: Int?, emoji: String?, onClick: 
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .scale(scale)
+            .glassSurface(pillShape)
             .onFocusChanged { focused = it.isFocused },
     ) {
         Row(
@@ -1455,13 +1557,14 @@ private fun TabPill(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) IptvPalette.Accent else Color.Transparent,
+            containerColor = if (selected) IptvPalette.Accent else glassContainerColor(Color.Transparent),
             contentColor = if (selected) Color.White else IptvPalette.TextSecondary,
             focusedContainerColor = if (selected) IptvPalette.Accent else FocusStyle.Fill,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
+            .then(if (selected) Modifier else Modifier.glassSurface(shape))
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, FocusStyle.ChipScale)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
@@ -1492,11 +1595,12 @@ private fun SearchChip(onClick: () -> Unit, active: Boolean = false) {
     val container = when {
         active -> IptvPalette.Accent
         focused -> IptvPalette.Accent
-        else -> IptvPalette.SurfaceElevated.copy(alpha = 0.6f)
+        else -> glassContainerColor(IptvPalette.SurfaceElevated.copy(alpha = 0.6f))
     }
+    val pillShape = RoundedCornerShape(999.dp)
     Surface(
         onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(pillShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
             contentColor = Color.White,
@@ -1506,6 +1610,7 @@ private fun SearchChip(onClick: () -> Unit, active: Boolean = false) {
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .scale(scale)
+            .then(if (active || focused) Modifier else Modifier.glassSurface(pillShape))
             .onFocusChanged { focused = it.isFocused },
     ) {
         Icon(
@@ -1526,11 +1631,12 @@ private fun SettingsChip(onClick: () -> Unit) {
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "settings-scale",
     )
+    val pillShape = RoundedCornerShape(999.dp)
     Surface(
         onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(pillShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = glassContainerColor(Color.Transparent),
             contentColor = IptvPalette.TextSecondary,
             focusedContainerColor = IptvPalette.SurfaceElevated,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -1538,6 +1644,7 @@ private fun SettingsChip(onClick: () -> Unit) {
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .scale(scale)
+            .glassSurface(pillShape)
             .onFocusChanged { focused = it.isFocused },
     ) {
         Icon(
@@ -1872,9 +1979,16 @@ private fun HeroBanner(
 
         Column(
             modifier = Modifier
-                .fillMaxHeight()
+                .align(Alignment.BottomStart)
                 .fillMaxWidth(0.55f)
-                .padding(start = 48.dp, top = 28.dp, bottom = 28.dp),
+                .padding(start = 48.dp, bottom = 28.dp)
+                // The title block sits on top of the artwork — the one place in the
+                // app where a frosted panel really shows what it can do.
+                .glassSurface(
+                    shape = RoundedCornerShape(24.dp),
+                    fallback = null,
+                )
+                .padding(horizontal = 28.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.Bottom,
         ) {
             // Status pills — show at most one so we don't stack too much chrome over the art.
@@ -2027,8 +2141,8 @@ private fun HeroBanner(
 
 @Composable
 private fun heroCtaLabel(type: ContentType, progressFraction: Float?): String = when {
-    // A resumable title deserves a different CTA — Netflix-style "Hervatten". Once the
-    // fraction crosses the watched threshold we show "Afspelen" so the user can rewatch
+    // A resumable title deserves a different CTA — Netflix-style "Resume". Once the
+    // fraction crosses the watched threshold we show "Play" so the user can rewatch
     // from the start instead of jumping to credits.
     type == ContentType.MOVIE &&
         progressFraction != null &&
@@ -2101,7 +2215,7 @@ private fun RailRow(
     epgProgressByEpgId: Map<String, Float> = emptyMap(),
     newIds: Set<String> = emptySet(),
 ) {
-    // Populair-nu morphs into the Netflix-style Top 10 treatment when we have at least 3
+    // Popular Now morphs into the Netflix-style Top 10 treatment when we have at least 3
     // matches, with the oversized numeral to the left of each poster. The cutoff keeps the
     // effect from firing on very small providers where only one or two items match.
     val isTopTen = (rail.title == ChannelsUiState.POPULAR_NOW) &&
@@ -2300,8 +2414,10 @@ internal fun LogoCard(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(IptvPalette.SurfaceElevated, IptvPalette.SurfaceLift),
+                    glassBackground(
+                        Brush.verticalGradient(
+                            listOf(IptvPalette.SurfaceElevated, IptvPalette.SurfaceLift),
+                        ),
                     )
                 ),
             contentAlignment = Alignment.Center,
@@ -2426,7 +2542,7 @@ internal fun PosterCard(
             if (focused) onFocused() else onBlurred()
         },
     ) { focused ->
-        Box(modifier = Modifier.fillMaxSize().background(IptvPalette.SurfaceElevated)) {
+        Box(modifier = Modifier.fillMaxSize().background(glassContainerColor(IptvPalette.SurfaceElevated))) {
             if (isNew) {
                 Badge(
                     text = stringResource(R.string.badge_new),
@@ -2665,9 +2781,9 @@ private fun FocusableCard(
         onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceLift,
+            containerColor = glassContainerColor(IptvPalette.SurfaceLift),
             contentColor = IptvPalette.TextPrimary,
-            focusedContainerColor = IptvPalette.SurfaceLift,
+            focusedContainerColor = glassContainerColor(IptvPalette.SurfaceLift),
             focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
@@ -2686,6 +2802,8 @@ private fun FocusableCard(
         modifier = Modifier
             .size(width = width, height = height)
             .scale(scale)
+            // Every rail card is a frosted pane when the glass layer is on.
+            .glassSurface(shape, fallback = null)
             .then(if (onLongClick != null) Modifier.okLongPress(onLongClick) else Modifier)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused },
@@ -2814,10 +2932,21 @@ private fun SkeletonBlock(
 @Composable
 private fun EmptyState(onOpenSettings: () -> Unit, onRetry: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Column(
+            modifier = Modifier
+                .glassSurface(
+                    shape = RoundedCornerShape(24.dp),
+                    fallback = IptvPalette.SurfaceElevated,
+                )
+                .padding(horizontal = 48.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         Text(
             stringResource(R.string.channels_empty),
             style = MaterialTheme.typography.titleLarge,
@@ -2830,6 +2959,7 @@ private fun EmptyState(onOpenSettings: () -> Unit, onRetry: () -> Unit) {
             Button(onClick = onRetry) { Text(stringResource(R.string.channels_refresh)) }
             Button(onClick = onOpenSettings) { Text(stringResource(R.string.channels_open_settings)) }
         }
+        }
     }
 }
 
@@ -2837,10 +2967,21 @@ private fun EmptyState(onOpenSettings: () -> Unit, onRetry: () -> Unit) {
 @Composable
 private fun ErrorState(message: String, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Column(
+            modifier = Modifier
+                .glassSurface(
+                    shape = RoundedCornerShape(24.dp),
+                    fallback = IptvPalette.SurfaceElevated,
+                )
+                .padding(horizontal = 48.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         Text(
             stringResource(R.string.error_generic),
             style = MaterialTheme.typography.titleLarge,
@@ -2858,6 +2999,7 @@ private fun ErrorState(message: String, onRetry: () -> Unit, onOpenSettings: () 
         ) {
             Button(onClick = onRetry) { Text(stringResource(R.string.error_retry)) }
             Button(onClick = onOpenSettings) { Text(stringResource(R.string.channels_open_settings)) }
+        }
         }
     }
 }
@@ -2965,8 +3107,10 @@ private fun CardContextMenu(
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup()
             .width(420.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(IptvPalette.SurfaceLift)
+            .glassSurface(
+                shape = RoundedCornerShape(18.dp),
+                fallback = IptvPalette.SurfaceLift,
+            )
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -3050,7 +3194,9 @@ private fun SeeAllCard(isPoster: Boolean, onClick: () -> Unit) {
         onClick = onClick,
     ) { focused ->
         Box(
-            modifier = Modifier.fillMaxSize().background(IptvPalette.SurfaceElevated),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(glassContainerColor(IptvPalette.SurfaceElevated)),
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -3108,11 +3254,16 @@ private fun CompactTvHero(
             .fillMaxWidth()
             .padding(horizontal = 48.dp)
             .height(COMPACT_TV_HERO_HEIGHT)
-            .clip(RoundedCornerShape(20.dp))
             .background(
-                Brush.horizontalGradient(
-                    listOf(IptvPalette.AccentDeep.copy(alpha = 0.55f), IptvPalette.SurfaceLift),
+                glassBackground(
+                    Brush.horizontalGradient(
+                        listOf(IptvPalette.AccentDeep.copy(alpha = 0.55f), IptvPalette.SurfaceLift),
+                    ),
                 ),
+            )
+            .glassSurface(
+                shape = RoundedCornerShape(20.dp),
+                fallback = null,
             )
             .padding(horizontal = 24.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,

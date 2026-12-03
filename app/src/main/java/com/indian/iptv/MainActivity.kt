@@ -24,6 +24,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -33,6 +34,8 @@ import com.indian.iptv.data.Channel
 import com.indian.iptv.R
 import com.indian.iptv.data.ContentType
 import com.indian.iptv.data.catchup.Catchup
+import com.indian.iptv.data.settings.DEFAULT_GLASS_ENABLED
+import com.indian.iptv.data.settings.DEFAULT_THEME_ACCENT
 import com.indian.iptv.data.settings.SourceConfig
 import com.indian.iptv.player.PlayerActivity
 import com.indian.iptv.ui.addons.AddonsScreen
@@ -50,6 +53,7 @@ import com.indian.iptv.ui.profiles.ProfilesScreen
 import com.indian.iptv.ui.reminders.ReminderHost
 import com.indian.iptv.ui.settings.SettingsScreen
 import com.indian.iptv.ui.splash.SplashScreen
+import com.indian.iptv.ui.theme.IptvPalette
 import com.indian.iptv.ui.theme.IptvTheme
 import com.indian.iptv.ui.wizard.WelcomeScreen
 
@@ -58,6 +62,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
+            // The accent colour and the glass-layer switch live in DataStore, so they are
+            // applied here — before the first frame — instead of only once the user has
+            // opened Settings once in this session.
+            val accentArgb by IptvApp.get().settings.themeAccent
+                .collectAsState(initial = DEFAULT_THEME_ACCENT)
+            val glassOn by IptvApp.get().settings.glassEnabled
+                .collectAsState(initial = DEFAULT_GLASS_ENABLED)
+            LaunchedEffect(accentArgb) { IptvPalette.setAccent(Color(accentArgb)) }
+            LaunchedEffect(glassOn) { IptvPalette.setGlassEnabled(glassOn) }
+
             IptvTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AppRoot(
@@ -156,95 +170,112 @@ class MainActivity : ComponentActivity() {
     private fun resolveAndPlayAddon(channel: Channel) {
         val ref = com.indian.iptv.data.addon.AddonStreamResolver.parseChannelId(channel.id) ?: return
         lifecycleScope.launch {
-            val app = IptvApp.get()
-            val urls = app.settings.addonUrls.first()
-            val addon = urls.getOrNull(ref.sourceIndex)
-                ?.let { com.indian.iptv.data.addon.StremioAddon.create(it) }
-            if (addon == null) return@launch
-            val meta = com.indian.iptv.data.addon.StremioAddon.Meta(
-                id = ref.metaId,
-                type = ref.type.lowercase(),
-                name = channel.name,
-                poster = channel.logoUrl,
-                background = null,
-                description = null,
-                releaseInfo = null,
-            )
-            val cacheKey = com.indian.iptv.data.addon.AddonStreamCache.keyForChannelId(channel.id)
-            var best = cacheKey?.let { com.indian.iptv.data.addon.AddonStreamCache.best(it) }
-            if (best == null) {
-                // Fast path: pick the highest-labelled direct URL immediately. A full
-                // probe can take many seconds on a TV network; play first, then verify
-                // and upgrade in the background. Dead links stay excluded.
-                val dead = app.addonStreamResolver.deadUrls()
-                val direct = runCatching { addon.streams(meta.type, meta.id) }
-                    .getOrDefault(emptyList())
-                    .filter { it.url !in dead }
-                    // A clear stream always beats a DRM one: the bundled player cannot
-                    // decrypt the protected variant.
-                    .sortedWith(
-                        compareByDescending<com.indian.iptv.data.addon.StremioAddon.Stream> { !it.isDrm }
-                            .thenByDescending {
-                                com.indian.iptv.data.addon.AddonStreamResolver.qualityOf(it.label, it.url).first
-                            },
-                    )
-                    .firstOrNull()
-                if (direct != null) {
-                    val (rank, label) = com.indian.iptv.data.addon.AddonStreamResolver.qualityOf(
-                        direct.label, direct.url,
-                    )
-                    best = com.indian.iptv.data.addon.ResolvedStream(
-                        url = direct.url,
-                        headers = direct.headers,
-                        qualityLabel = label,
-                        qualityRank = rank,
-                        latencyMs = -1L,
-                        isDrm = direct.isDrm,
-                    )
-                }
-            }
-            val chosen = best
-            android.util.Log.i(TAG, "addon play ${channel.name}: best=${chosen?.url?.take(120)}")
-            if (chosen == null) {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+            // Nothing in here may take the app down: a failed add-on request, a broken
+            // database row or a bad URL must end in a message, not in a dead process.
+            runCatching { resolveAndPlayAddonNow(channel, ref) }
+                .onFailure { error ->
+                    android.util.Log.e(TAG, "addon play failed for ${channel.name}", error)
                     android.widget.Toast.makeText(
-                        this@MainActivity, "No working direct stream found for ${channel.name}",
+                        this@MainActivity,
+                        "Couldn't play ${channel.name}",
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }
-                return@launch
-            }
-            if (chosen.isDrm) {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    android.widget.Toast.makeText(
-                        this@MainActivity,
-                        "${channel.name} is DRM-protected and can't be played by the built-in player.",
-                        android.widget.Toast.LENGTH_LONG,
-                    ).show()
-                }
-                return@launch
-            }
-            // Remember the choice so the next tap starts instantly and so a DRM link
-            // is never mistaken for a broken one. An existing list is kept as-is so the
-            // fallback candidates survive.
-            if (cacheKey != null && com.indian.iptv.data.addon.AddonStreamCache.get(cacheKey).isNullOrEmpty()) {
-                com.indian.iptv.data.addon.AddonStreamCache.put(cacheKey, listOf(chosen))
-            }
-            // Room writes must be off the main thread — doing this inside the Main
-            // context aborted the coroutine before the player could be opened.
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                app.database.channelDao().updateStream(channel.id, chosen.url, chosen.userAgent, chosen.referrer)
-            }
-            openAddonStream(chosen.url, channel.name, chosen.headers, channel.id)
+        }
+    }
 
-            // Verify and upgrade in the background. The user is already watching the
-            // instant choice, so a slow probe never holds them on a black screen.
-            if (cacheKey != null) {
-                app.appScope.launch {
-                    val verified = app.addonStreamResolver
+    private suspend fun resolveAndPlayAddonNow(
+        channel: Channel,
+        ref: com.indian.iptv.data.addon.AddonStreamResolver.ChannelRef,
+    ) {
+        val app = IptvApp.get()
+        val urls = app.settings.addonUrls.first()
+        val addon = urls.getOrNull(ref.sourceIndex)
+            ?.let { com.indian.iptv.data.addon.StremioAddon.create(it) }
+        if (addon == null) return
+        val meta = com.indian.iptv.data.addon.StremioAddon.Meta(
+            id = ref.metaId,
+            type = ref.type.lowercase(),
+            name = channel.name,
+            poster = channel.logoUrl,
+            background = null,
+            description = null,
+            releaseInfo = null,
+        )
+        val cacheKey = com.indian.iptv.data.addon.AddonStreamCache.keyForChannelId(channel.id)
+        var best = cacheKey?.let { com.indian.iptv.data.addon.AddonStreamCache.best(it) }
+        if (best == null) {
+            // The add-on publishes several providers for the same title and usually
+            // only one of them is alive — the first entry is not necessarily the one
+            // that plays. The resolver probes them all and returns the links that
+            // actually answer, so the channel starts on a working URL instead of a
+            // 403 from a dead provider.
+            val candidates = runCatching {
+                app.addonStreamResolver.resolve(
+                    addon, ref.sourceIndex, ref.type, meta, force = false,
+                )
+            }.getOrDefault(emptyList())
+            best = candidates.firstOrNull { !it.isDrm } ?: candidates.firstOrNull()
+        }
+        if (best == null) {
+            // Every provider of this exact title is dead. The same channel is often
+            // published by another provider under a slightly different name
+            // ("… Cinema" vs "… Cinema Digital"), and that one usually still works.
+            val sibling = runCatching {
+                app.addonStreamResolver.findSiblingSource(channel.id, channel.name, urls)
+            }.getOrNull()
+            if (sibling != null) {
+                android.util.Log.i(
+                    TAG,
+                    "playing '${channel.name}' from sibling source '${sibling.name}'",
+                )
+                best = sibling.stream
+            }
+        }
+        val chosen = best
+        android.util.Log.i(TAG, "addon play ${channel.name}: best=${chosen?.url?.take(120)}")
+        if (chosen == null) {
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    this@MainActivity, "No working direct stream found for ${channel.name}",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+            return
+        }
+        if (chosen.isDrm) {
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "${channel.name} is DRM-protected and can't be played by the built-in player.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
+            return
+        }
+        // Remember the choice so the next tap starts instantly and so a DRM link
+        // is never mistaken for a broken one. An existing list is kept as-is so the
+        // fallback candidates survive.
+        if (cacheKey != null && com.indian.iptv.data.addon.AddonStreamCache.get(cacheKey).isNullOrEmpty()) {
+            com.indian.iptv.data.addon.AddonStreamCache.put(cacheKey, listOf(chosen))
+        }
+        // Room writes must be off the main thread — doing this inside the Main
+        // context aborted the coroutine before the player could be opened.
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            app.database.channelDao().updateStream(channel.id, chosen.url, chosen.userAgent, chosen.referrer)
+        }
+        openAddonStream(chosen.url, channel.name, chosen.headers, channel.id)
+
+        // Verify and upgrade in the background. The user is already watching the
+        // instant choice, so a slow probe never holds them on a black screen.
+        if (cacheKey != null) {
+            app.appScope.launch {
+                runCatching {
+                    app.addonStreamResolver
                         .resolve(addon, ref.sourceIndex, ref.type, meta, force = true)
                         .firstOrNull { !it.isDrm }
-                    if (verified != null && verified.url != chosen.url) {
+                }.getOrNull()?.let { verified ->
+                    if (verified.url != chosen.url) {
                         withContext(kotlinx.coroutines.Dispatchers.IO) {
                             app.database.channelDao().updateStream(
                                 channel.id, verified.url, verified.userAgent, verified.referrer,
@@ -297,7 +328,21 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val app = IptvApp.get()
             val dao = app.database.channelDao()
-            val resumeMs = dao.getProgress(app.activeProfileId.value, channel.id)?.positionMs ?: 0L
+            val progress = dao.getProgress(app.activeProfileId.value, channel.id)
+            // Live TV has no resume point: the saved position is a "played" marker, not
+            // an offset into the stream. Seeking a live channel into its "progress"
+            // would jump the viewer into the middle of whatever is on right now.
+            //
+            // A finished title has positionMs == durationMs — resuming there would start
+            // the player at the very end and stop it immediately, so only titles that
+            // are genuinely unfinished are resumed.
+            val resumeMs = when {
+                channel.type == ContentType.TV -> 0L
+                progress == null -> 0L
+                progress.durationMs <= 0L -> 0L
+                progress.positionMs >= progress.durationMs - RESUME_FINISH_THRESHOLD_MS -> 0L
+                else -> progress.positionMs
+            }
             val intent = Intent(this@MainActivity, PlayerActivity::class.java).apply {
                 putExtra(PlayerActivity.EXTRA_CHANNEL_ID, channel.id)
                 if (Catchup.isCatchupId(channel.id)) {
@@ -344,6 +389,12 @@ private sealed interface Route {
 
 /** Skip the cold-start profile picker if the user picked a profile within this window. */
 private const val PROFILE_SESSION_WINDOW_MS: Long = 8L * 3600 * 1000
+
+/**
+ * A title whose remaining runtime is below this is treated as finished: it is not
+ * resumed, it is played from the start. Mirrors the player's own finish threshold.
+ */
+private const val RESUME_FINISH_THRESHOLD_MS: Long = 30_000L
 
 @Composable
 private fun AppRoot(

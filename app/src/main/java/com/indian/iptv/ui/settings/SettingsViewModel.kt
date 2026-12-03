@@ -19,7 +19,12 @@ import com.indian.iptv.R
 import com.indian.iptv.data.db.AddonDeadStreamEntity
 import com.indian.iptv.data.addon.StremioAddon
 import com.indian.iptv.data.settings.DEFAULT_M3U_URL
+import com.indian.iptv.data.settings.DEFAULT_GLASS_ENABLED
+import com.indian.iptv.data.settings.DEFAULT_RECENTLY_PLAYED_ENABLED
+import com.indian.iptv.data.settings.DEFAULT_THEME_ACCENT
 import com.indian.iptv.data.settings.SourceConfig
+import com.indian.iptv.ui.theme.IptvPalette
+import androidx.compose.ui.graphics.Color
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class SourceType { M3u, Xtream }
@@ -50,6 +55,13 @@ data class SettingsUiState(
     val testResult: SourceTestResult? = null,
     /** Set when a phone just sent the form, so the screen can say so. */
     val filledFromPhone: Boolean = false,
+    // ── Appearance ─────────────────────────────────────────────────────
+    /** Accent colour as ARGB; drives the whole app's theme. */
+    val themeAccent: Int = DEFAULT_THEME_ACCENT,
+    /** Whether the liquid-glass layer is active. */
+    val glassEnabled: Boolean = DEFAULT_GLASS_ENABLED,
+    /** Whether the "Recently Played" rail is shown on the home screen. */
+    val recentlyPlayedEnabled: Boolean = DEFAULT_RECENTLY_PLAYED_ENABLED,
     // ── Add-on sources ────────────────────────────────────────────────
     val addonUrls: List<String> = emptyList(),
     val addonsEnabled: Boolean = false,
@@ -122,6 +134,28 @@ class SettingsViewModel : ViewModel() {
             .launchIn(viewModelScope)
         app.refreshUseCase.lastError
             .onEach { e -> _state.update { it.copy(refreshError = e) } }
+            .launchIn(viewModelScope)
+
+        // Appearance: the accent colour and the glass layer are applied to the live
+        // palette straight away, so the Settings screen previews the change and every
+        // other screen picks it up on the next frame.
+        app.settings.themeAccent
+            .onEach { argb ->
+                val color = Color(argb)
+                IptvPalette.setAccent(color)
+                _state.update { it.copy(themeAccent = argb) }
+            }
+            .launchIn(viewModelScope)
+        app.settings.glassEnabled
+            .onEach { enabled ->
+                IptvPalette.setGlassEnabled(enabled)
+                _state.update { it.copy(glassEnabled = enabled) }
+            }
+            .launchIn(viewModelScope)
+        app.settings.recentlyPlayedEnabled
+            .onEach { enabled ->
+                _state.update { it.copy(recentlyPlayedEnabled = enabled) }
+            }
             .launchIn(viewModelScope)
 
         // Add-on sources + persistent dead-link list.
@@ -275,6 +309,26 @@ class SettingsViewModel : ViewModel() {
     fun setHardwareAvSync(enabled: Boolean) {
         _state.update { it.copy(hardwareAvSync = enabled) }
         viewModelScope.launch { app.settings.setHardwareAvSync(enabled) }
+    }
+
+    /** Re-tints the app around a new accent colour. */
+    fun setThemeAccent(argb: Int) {
+        _state.update { it.copy(themeAccent = argb) }
+        IptvPalette.setAccent(Color(argb))
+        viewModelScope.launch { app.settings.setThemeAccent(argb) }
+    }
+
+    /** Turns the liquid-glass layer on or off. */
+    fun setGlassEnabled(enabled: Boolean) {
+        _state.update { it.copy(glassEnabled = enabled) }
+        IptvPalette.setGlassEnabled(enabled)
+        viewModelScope.launch { app.settings.setGlassEnabled(enabled) }
+    }
+
+    /** Shows or hides the "Recently Played" rail on the home screen. */
+    fun setRecentlyPlayedEnabled(enabled: Boolean) {
+        _state.update { it.copy(recentlyPlayedEnabled = enabled) }
+        viewModelScope.launch { app.settings.setRecentlyPlayedEnabled(enabled) }
     }
 
     fun cycleAspect() {

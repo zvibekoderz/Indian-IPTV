@@ -1,12 +1,12 @@
 package com.indian.iptv.data.addon
 
-import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -38,10 +38,10 @@ class StremioAddon private constructor(private val root: String) {
         val id: String,
         val type: String,
         val name: String,
-        val poster: String?,
-        val background: String?,
-        val description: String?,
-        val releaseInfo: String?,
+        val poster: String? = null,
+        val background: String? = null,
+        val description: String? = null,
+        val releaseInfo: String? = null,
         /** "poster" or "landscape" — the add-on tells us which shape the art has. */
         val posterShape: String? = null,
         /** Direct URL recovered from the add-on's own payload, bypassing any proxy. */
@@ -77,7 +77,7 @@ class StremioAddon private constructor(private val root: String) {
     }
 
     suspend fun streams(type: String, id: String): List<Stream> =
-        parseStreams(getJson("$root/stream/${path(type)}/${path(id)}.json"))
+        parseStreams(getJson("$root/stream/${path(type)}/${path(id)}.json"), root)
 
     /**
      * Single-title metadata. Used by the Add-ons continue-watching row to rebuild a card
@@ -168,7 +168,7 @@ class StremioAddon private constructor(private val root: String) {
             )
         }
 
-        internal fun parseStreams(json: JSONObject): List<Stream> =
+        internal fun parseStreams(json: JSONObject, root: String = ""): List<Stream> =
             json.optJSONArray("streams").orEmpty().mapNotNull { raw ->
                 val obj = raw as? JSONObject ?: return@mapNotNull null
                 val url = obj.optString("url").trim()
@@ -180,8 +180,16 @@ class StremioAddon private constructor(private val root: String) {
                 // headers its CDN needs. Forwarding them as real headers is what makes
                 // hotlink-protected links work.
                 headers.putAll(headersFromQuery(url))
+                // The same headers are also published in the stream object itself.
+                // `behaviorHints.proxyHeaders.request` is the Stremio-standard place for
+                // "the headers the proxy has to send" and is what the CNCVerse Bridge
+                // uses. Missing them is fatal: a hotlink-protected CDN answers 404 and
+                // the perfectly good stream gets blacklisted as dead.
+                obj.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")
+                    ?.optJSONObject("request")?.copyInto(headers)
                 obj.optJSONObject("behaviorHints")?.optJSONObject("headers")?.copyInto(headers)
                 obj.optJSONObject("headers")?.copyInto(headers)
+                headers.keys.removeAll { it.lowercase() in IGNORED_REQUEST_HEADERS }
                 val label = listOf(obj.optString("name"), obj.optString("title"), obj.optString("description"))
                     .map { it.trim() }
                     .firstOrNull { it.isNotEmpty() }
@@ -190,7 +198,14 @@ class StremioAddon private constructor(private val root: String) {
                 val clearKeys = clearKeysFrom(obj.optString("clearkey"))
                     .plus(clearKeysFrom(queryParam(url, "clearkey")))
                 val payload = decodePayload(obj.optString("defaultVideoId"))
-                val isDrm = clearKeys.isNotEmpty() || payload?.isDrm == true
+                // A ClearKey published by the add-on is usually the key for the add-on's
+                // OWN decrypting proxy: the `clearkey=` parameter on a proxy URL tells
+                // the proxy which key to use, and the proxy then serves a clear
+                // playlist. Only a raw upstream URL that carries the key needs the
+                // player to do the DRM step itself — which the bundled player cannot
+                // do, so such a link is genuinely unusable.
+                val servedByProxy = root.isNotEmpty() && isAddonProxy(url, root)
+                val isDrm = payload?.isDrm == true || (clearKeys.isNotEmpty() && !servedByProxy)
                 Stream(
                     url = url,
                     label = label,
@@ -200,6 +215,81 @@ class StremioAddon private constructor(private val root: String) {
                     licenseUrl = payload?.licenseUrl,
                 )
             }.distinctBy { it.url }
+
+        /**
+         * True when [url] is served by the add-on's own proxy.
+         *
+         * Add-ons such as the CNCVerse Bridge expose a `/proxy/...` endpoint that
+         * fetches the real source, decrypts it when a key is supplied and serves a
+         * plain playlist. A link that goes through that endpoint is therefore playable
+         * by any player, even though the upstream itself is encrypted.
+         */
+        internal fun isAddonProxy(url: String, root: String): Boolean {
+            val target = runCatching { URI(url) }.getOrNull() ?: return false
+            val base = runCatching { URI(root) }.getOrNull() ?: return false
+            if (!target.host.equals(base.host, ignoreCase = true)) return false
+            if (effectivePort(target) != effectivePort(base)) return false
+            return target.path?.contains("/proxy/") == true
+        }
+
+        /**
+         * The upstream URL a proxy stream wraps, taken from its `d=` parameter.
+         *
+         * This is what links a proxy link to the raw source it decrypts: the raw
+         * source is the encrypted original and cannot be played on its own.
+         */
+        internal fun proxySource(url: String): String? {
+            val query = url.substringAfter('?', "").substringBefore('#')
+            if (query.isEmpty()) return null
+            return query.split('&')
+                .firstOrNull { it.substringBefore('=').equals("d", ignoreCase = true) }
+                ?.substringAfter('=', "")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+        }
+
+        private fun effectivePort(uri: URI): Int = when {
+            uri.port > 0 -> uri.port
+            uri.scheme.equals("https", true) -> 443
+            else -> 80
+        }
+
+        /**
+         * Whether [url] carries a signed token that has already expired.
+         *
+         * Public add-ons hand out CDN links with a short-lived signature — Hotstar's
+         * `hdntl=exp=…~acl=…~hmac=…` for example. A link whose signature is past its
+         * expiry is a *likely* 403, but not a certainty: some CDNs (the Hotstar pages
+         * mirror, for one) keep serving such links for days. So this is only ever used
+         * to rank candidates — a fresh link is tried first — never to discard one
+         * outright.
+         *
+         * The timestamp may sit directly in the query (`?exp=…`), inside another
+         * parameter (`hdntl=exp=…`) or percent-encoded inside a proxy's `d=`
+         * parameter — all three are recognised.
+         */
+        internal fun isExpiredUrl(url: String?, nowSeconds: Long = System.currentTimeMillis() / 1000L): Boolean {
+            val value = url?.trim().orEmpty()
+            if (value.isEmpty()) return false
+            return EXPIRY_PATTERN.findAll(value).any { match ->
+                val stamp = match.groupValues[1].toLongOrNull() ?: return@any false
+                // Only epoch-seconds timestamps count; anything else is a coincidence
+                // in an opaque id and must not be mistaken for an expiry.
+                stamp in 1_000_000_000L..4_102_444_800L && stamp < nowSeconds
+            }
+        }
+
+        /**
+         * `exp=1796256014` — also matches `exp%3D…` and `hdntl=exp=…`.
+         *
+         * The parameter may be percent-encoded (`hdntl%3Dexp%3D…`), which is how a
+         * signed URL looks after it has been wrapped in a proxy's `d=` parameter, so
+         * the separator in front of `exp` may be `=`, `%3D` or a query delimiter.
+         */
+        private val EXPIRY_PATTERN = Regex(
+            "(?:^|[?&;=]|%3D)exp(?:%3D|=)(\\d{10})(?:[^0-9]|$)",
+            RegexOption.IGNORE_CASE,
+        )
 
         /** The playable URL + DRM details carried by a base64 "cnc:<base64>" payload. */
         private data class Payload(
@@ -215,8 +305,19 @@ class StremioAddon private constructor(private val root: String) {
         private fun decodePayload(raw: String?): Payload? {
             val value = raw?.trim().orEmpty()
             if (!value.startsWith("cnc:")) return null
+            val encoded = value.removePrefix("cnc:")
+            // java.util.Base64 instead of android.util.Base64: the JVM decoder is the
+            // one that can be unit-tested, and it is available on every API level this
+            // app supports.
             val decoded = runCatching {
-                String(Base64.decode(value.removePrefix("cnc:"), Base64.DEFAULT))
+                String(java.util.Base64.getDecoder().decode(encoded))
+            }.recoverCatching {
+                // The Bridge publishes its payloads in the URL-safe alphabet
+                // (`-`/`_` instead of `+`/`/`), which the strict decoder rejects and
+                // the MIME decoder silently drops — corrupting the JSON.
+                String(java.util.Base64.getUrlDecoder().decode(encoded))
+            }.recoverCatching {
+                String(java.util.Base64.getMimeDecoder().decode(encoded))
             }.getOrNull() ?: return null
             val start = decoded.indexOfFirst { it == '{' || it == '[' }
             if (start < 0) return null
@@ -245,7 +346,8 @@ class StremioAddon private constructor(private val root: String) {
                 if (!name.startsWith("h_")) return@mapNotNull null
                 val header = name.removePrefix("h_").trim()
                 if (header.isEmpty()) return@mapNotNull null
-                header to decodeValue(part.substringAfter('=', ""))
+                if (header.lowercase() in IGNORED_REQUEST_HEADERS) return@mapNotNull null
+                header to sanitizeHeaderValue(decodeValue(part.substringAfter('=', "")))
             }.toMap()
         }
 
@@ -258,7 +360,13 @@ class StremioAddon private constructor(private val root: String) {
                 ?.let(::decodeValue)
         }
 
-        /** `kid:key` pairs; the proxy uses them to decrypt the source stream. */
+        /**
+         * `kid:key` pairs; the proxy uses them to decrypt the source stream.
+         *
+         * The key length varies with the provider: a plain ClearKey licence is 16
+         * bytes, but some providers hand out a full 256-byte content key. Both are
+         * accepted — the pair only has to look like hex.
+         */
         private fun clearKeysFrom(text: String?): Map<String, String> {
             val raw = text?.trim().orEmpty()
             if (raw.isEmpty()) return emptyMap()
@@ -267,14 +375,56 @@ class StremioAddon private constructor(private val root: String) {
                 if (parts.size != 2) return@mapNotNull null
                 val kid = parts[0].trim().lowercase()
                 val key = parts[1].trim().lowercase()
-                if (kid.length != 32 || key.length != 32) return@mapNotNull null
+                if (!isHex(kid) || !isHex(key)) return@mapNotNull null
                 kid to key
             }.toMap()
         }
 
+        private fun isHex(value: String): Boolean =
+            value.length >= 32 && value.length % 2 == 0 && value.all { it in '0'..'9' || it in 'a'..'f' }
+
         private fun decodeValue(value: String): String = runCatching {
             URLDecoder.decode(value, "UTF-8")
         }.getOrDefault(value)
+
+        /**
+         * Strips anything that would make the HTTP client reject the header.
+         *
+         * A newline inside a header value is a request-smuggling vector and OkHttp
+         * throws on it — which would take the whole app down instead of just failing
+         * one stream.
+         */
+        private fun sanitizeHeaderValue(value: String): String =
+            value.replace('\r', ' ').replace('\n', ' ').trim()
+
+        /**
+         * Headers that must never be forwarded to a media request.
+         *
+         * Hop-by-hop headers belong to a single connection, and the content/encoding
+         * ones would fight with the player, which negotiates its own transfer encoding
+         * and transparently gunzips the response.
+         */
+        private val IGNORED_REQUEST_HEADERS = setOf(
+            "connection",
+            "keep-alive",
+            "proxy-connection",
+            "transfer-encoding",
+            "upgrade",
+            "te",
+            "trailer",
+            "host",
+            "content-length",
+            "content-type",
+            "content-encoding",
+            "accept-encoding",
+            "expect",
+            "sec-fetch-dest",
+            "sec-fetch-mode",
+            "sec-fetch-site",
+            "sec-ch-ua",
+            "sec-ch-ua-mobile",
+            "sec-ch-ua-platform",
+        )
 
         private val client = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -291,7 +441,7 @@ class StremioAddon private constructor(private val root: String) {
         private fun JSONObject.copyInto(target: MutableMap<String, String>) {
             keys().forEach { key ->
                 val value = opt(key)?.toString()?.trim()
-                if (!value.isNullOrEmpty()) target[key] = value
+                if (!value.isNullOrEmpty()) target[key] = sanitizeHeaderValue(value)
             }
         }
     }

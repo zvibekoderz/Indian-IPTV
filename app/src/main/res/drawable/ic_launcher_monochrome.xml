@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Monochrome variant for Android 13+ themed icons. Only the silhouette matters here:
+    the launcher supplies the colour.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:pathData="M54,24 C60,39 69,48 84,54 C69,60 60,69 54,84 C48,69 39,60 24,54 C39,48 48,39 54,24 Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

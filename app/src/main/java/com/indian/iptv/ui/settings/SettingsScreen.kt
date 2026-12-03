@@ -29,6 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +49,9 @@ import com.indian.iptv.ui.parental.PinPad
 import com.indian.iptv.data.settings.SourceTestResult
 import com.indian.iptv.ui.theme.FocusStyle
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.LocalGlassEnabled
+import com.indian.iptv.ui.theme.glassContainerColor
+import com.indian.iptv.ui.theme.glassSurface
 import com.indian.iptv.ui.theme.tvFocus
 
 @Composable
@@ -64,6 +69,25 @@ fun SettingsScreen(
     BackHandler(enabled = true, onBack = onBack)
 
     Box(modifier = Modifier.fillMaxSize().background(IptvPalette.BackgroundDeep)) {
+        // Ambient accent blooms behind the frosted setting rows — without something
+        // colourful underneath, translucent panels have nothing to refract and the
+        // glass layer reads as flat grey.
+        if (LocalGlassEnabled.current) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                IptvPalette.Accent.copy(alpha = 0.18f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(160f, 80f),
+                            radius = 1000f,
+                        )
+                    )
+            )
+        }
         // Scrollable: on a 1080p TV (960×540 dp) the lower sections don't fit otherwise.
         Column(
             modifier = Modifier
@@ -83,6 +107,35 @@ fun SettingsScreen(
 
             SettingsSection(title = "Add-ons") {
                 AddonsSection(state = state, vm = vm)
+            }
+
+            SettingsSection(title = stringResource(R.string.settings_section_appearance)) {
+                Text(
+                    stringResource(R.string.settings_theme_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = IptvPalette.TextPrimary,
+                )
+                Text(
+                    stringResource(R.string.settings_theme_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = IptvPalette.TextSecondary,
+                )
+                ThemeColorPicker(
+                    accent = state.themeAccent,
+                    onAccent = vm::setThemeAccent,
+                )
+                SwitchRow(
+                    title = stringResource(R.string.settings_glass_title),
+                    body = stringResource(R.string.settings_glass_body),
+                    checked = state.glassEnabled,
+                    onToggle = { vm.setGlassEnabled(!state.glassEnabled) },
+                )
+                SwitchRow(
+                    title = stringResource(R.string.settings_recently_played_title),
+                    body = stringResource(R.string.settings_recently_played_body),
+                    checked = state.recentlyPlayedEnabled,
+                    onToggle = { vm.setRecentlyPlayedEnabled(!state.recentlyPlayedEnabled) },
+                )
             }
 
             SettingsSection(title = stringResource(R.string.settings_section_display)) {
@@ -513,7 +566,7 @@ internal fun SwitchRow(title: String, body: String?, checked: Boolean, onToggle:
         onClick = onToggle,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceLift,
+            containerColor = glassContainerColor(IptvPalette.SurfaceLift),
             contentColor = IptvPalette.TextPrimary,
             focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -521,6 +574,7 @@ internal fun SwitchRow(title: String, body: String?, checked: Boolean, onToggle:
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .width(720.dp)
+            .glassSurface(shape)
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape),
     ) {
@@ -569,7 +623,7 @@ private fun ChoiceRow(title: String, value: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceLift,
+            containerColor = glassContainerColor(IptvPalette.SurfaceLift),
             contentColor = IptvPalette.TextPrimary,
             focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -577,6 +631,7 @@ private fun ChoiceRow(title: String, value: String, onClick: () -> Unit) {
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .width(720.dp)
+            .glassSurface(shape)
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape),
     ) {
@@ -603,13 +658,14 @@ private fun SegmentPill(label: String, selected: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) IptvPalette.Accent else IptvPalette.SurfaceLift,
+            containerColor = if (selected) IptvPalette.Accent else glassContainerColor(IptvPalette.SurfaceLift),
             contentColor = if (selected) Color.White else IptvPalette.TextSecondary,
             focusedContainerColor = if (selected) IptvPalette.Accent else FocusStyle.Fill,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
+            .then(if (selected) Modifier else Modifier.glassSurface(shape))
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, FocusStyle.ChipScale),
     ) {

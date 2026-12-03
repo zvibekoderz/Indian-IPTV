@@ -69,6 +69,7 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.indian.iptv.R
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassOverlay
 
 @OptIn(UnstableApi::class, ExperimentalTvMaterial3Api::class)
 @Composable
@@ -325,7 +326,7 @@ fun PlayerScreen(
             }
         }
 
-        // "Volgende aflevering" countdown overlay — bottom-right when the current series
+        // "Next episode" countdown overlay — bottom-right when the current series
         // episode is about to end and the queue has another episode waiting. Does not
         // block focus (keeps it on the player controller) so the user can still scrub.
         AnimatedVisibility(
@@ -445,8 +446,10 @@ private fun NextEpisodeOverlay(
         modifier = Modifier
             .padding(horizontal = 48.dp, vertical = 48.dp)
             .width(360.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.92f))
+            .glassOverlay(
+                shape = RoundedCornerShape(14.dp),
+                fallback = IptvPalette.BackgroundDeep.copy(alpha = 0.92f),
+            )
             .padding(horizontal = 18.dp, vertical = 16.dp),
     ) {
         Text(
@@ -508,8 +511,10 @@ private fun InfoBanner(banner: BannerInfo) {
     Row(
         modifier = Modifier
             .padding(horizontal = 48.dp, vertical = 32.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.82f))
+            .glassOverlay(
+                shape = RoundedCornerShape(16.dp),
+                fallback = IptvPalette.BackgroundDeep.copy(alpha = 0.82f),
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -594,8 +599,10 @@ private fun ClockOverlay() {
     Box(
         modifier = Modifier
             .padding(horizontal = 48.dp, vertical = 32.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.7f))
+            .glassOverlay(
+                shape = RoundedCornerShape(12.dp),
+                fallback = IptvPalette.BackgroundDeep.copy(alpha = 0.7f),
+            )
             .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(
@@ -622,8 +629,10 @@ private fun NumericOsd(input: String) {
     Column(
         modifier = Modifier
             .padding(horizontal = 48.dp, vertical = 32.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.88f))
+            .glassOverlay(
+                shape = RoundedCornerShape(20.dp),
+                fallback = IptvPalette.BackgroundDeep.copy(alpha = 0.88f),
+            )
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.End,
     ) {
@@ -648,8 +657,10 @@ private fun StatsOverlay(snapshot: StatsSnapshot) {
     Column(
         modifier = Modifier
             .padding(horizontal = 48.dp, vertical = 32.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.82f))
+            .glassOverlay(
+                shape = RoundedCornerShape(12.dp),
+                fallback = IptvPalette.BackgroundDeep.copy(alpha = 0.82f),
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Text(
@@ -704,8 +715,10 @@ private fun TracksOverlay(
             .padding(horizontal = 32.dp, vertical = 32.dp)
             .width(360.dp)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(18.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.92f))
+            .glassOverlay(
+                shape = RoundedCornerShape(18.dp),
+                fallback = IptvPalette.BackgroundDeep.copy(alpha = 0.92f),
+            )
             .padding(16.dp),
     ) {
         // Aspect ratio quick-toggle — top block because it's the one control users hit most.
@@ -791,7 +804,7 @@ private fun TracksOverlay(
                 group.formats.mapIndexed { ti, fmt ->
                     TrackRowData(
                         key = "s-$gi-$ti",
-                        label = fmt.language ?: fmt.label ?: "Ondertitel",
+                        label = fmt.language ?: fmt.label ?: "Subtitle",
                         sublabel = fmt.codecs.orEmpty(),
                         selected = group.selectedIndex == ti,
                         onClick = { onSelectSubtitle(ti, gi) },
@@ -833,8 +846,10 @@ private fun TracksKeyHint() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
-            .background(IptvPalette.SurfaceElevated.copy(alpha = 0.5f))
+            .glassOverlay(
+                shape = RoundedCornerShape(999.dp),
+                fallback = IptvPalette.SurfaceElevated.copy(alpha = 0.5f),
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,

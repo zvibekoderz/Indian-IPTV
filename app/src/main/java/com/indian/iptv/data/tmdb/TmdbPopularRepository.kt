@@ -69,7 +69,7 @@ class TmdbPopularRepository(private val dao: ChannelDao) {
     /**
      * Matched-rail cache: channel IDs that survived matching TMDB popular titles against
      * the user's catalogue. Stored separately from the raw TMDB response so the UI can
-     * paint the "Populair nu" rail at cold start without waiting on catalogue load +
+     * paint the "Popular Now" rail at cold start without waiting on catalogue load +
      * 32k-row title normalisation. Shares the 24h TTL of the underlying TMDB data.
      */
     data class MatchedEntry(val ids: List<String>, val fetchedAt: Long)

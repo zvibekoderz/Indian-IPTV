@@ -51,6 +51,8 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.indian.iptv.R
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassContainerColor
+import com.indian.iptv.ui.theme.glassSurface
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -248,7 +250,7 @@ private fun AddProfileButton(onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = glassContainerColor(Color.Transparent),
             contentColor = IptvPalette.TextSecondary,
             focusedContainerColor = IptvPalette.SurfaceElevated,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -256,6 +258,7 @@ private fun AddProfileButton(onClick: () -> Unit) {
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .fillMaxWidth()
+            .glassSurface(RoundedCornerShape(14.dp))
             .border(1.dp, IptvPalette.SurfaceLift, RoundedCornerShape(14.dp)),
     ) {
         Row(
@@ -311,8 +314,10 @@ private fun EditingPanel(
     }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(IptvPalette.SurfaceElevated)
+            .glassSurface(
+                shape = RoundedCornerShape(16.dp),
+                fallback = IptvPalette.SurfaceElevated,
+            )
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

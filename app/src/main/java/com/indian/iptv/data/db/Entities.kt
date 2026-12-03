@@ -77,7 +77,7 @@ data class FavoriteEntity(
 )
 
 /**
- * "Bewaar voor later" list, profile-scoped. Separate from [FavoriteEntity] so the user can
+ * "Save for Later" list, profile-scoped. Separate from [FavoriteEntity] so the user can
  * keep a curated favourites list AND a queue of things they intend to watch without the
  * two sets overlapping. Phase 7.
  */
@@ -197,7 +197,7 @@ data class SeriesInfoCacheEntity(
 
 /**
  * Cached TMDB response for a list key like "popular_tv". A single row per list is enough
- * for our use case — we only have one "Populair nu" rail to populate.
+ * for our use case — we only have one "Popular Now" rail to populate.
  */
 @Entity(tableName = "tmdb_popular_cache")
 data class TmdbPopularCacheEntity(

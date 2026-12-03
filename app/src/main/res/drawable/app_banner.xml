@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    TV home-screen banner (320x180). Uses the same purple artwork as the launcher icon
+    so the app reads as one brand on the TV home screen.
+-->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
     <item>
@@ -6,9 +10,9 @@
             <size android:width="320dp" android:height="180dp" />
             <gradient
                 android:angle="135"
-                android:startColor="#FF1E3A8A"
-                android:centerColor="#FF0F1A35"
-                android:endColor="#FF05070C"
+                android:startColor="#FF2A2843"
+                android:centerColor="#FF1B1733"
+                android:endColor="#FF0E0C1E"
                 android:type="linear" />
         </shape>
     </item>
@@ -21,8 +25,13 @@
 
     <item android:gravity="bottom">
         <shape android:shape="rectangle">
-            <size android:height="3dp" />
-            <solid android:color="@color/accent" />
+            <size android:height="4dp" />
+            <gradient
+                android:angle="0"
+                android:startColor="#FF8C7CFF"
+                android:centerColor="#FF685CEE"
+                android:endColor="#FF3A2585"
+                android:type="linear" />
         </shape>
     </item>
 </layer-list>

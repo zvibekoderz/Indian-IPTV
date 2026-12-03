@@ -2,6 +2,8 @@ package com.indian.iptv.player
 
 import com.indian.iptv.data.DisplayNames
 import com.indian.iptv.data.catchup.Catchup
+import com.indian.iptv.data.settings.DEFAULT_GLASS_ENABLED
+import com.indian.iptv.data.settings.DEFAULT_THEME_ACCENT
 import android.content.Intent
 import android.media.AudioFormat
 import android.media.MediaCodecList
@@ -13,9 +15,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
@@ -57,6 +62,7 @@ import com.indian.iptv.data.db.WatchProgressEntity
 import com.indian.iptv.data.db.WatchedEpisodeEntity
 import com.indian.iptv.data.remote.HttpClient
 import com.indian.iptv.data.db.toDomain
+import com.indian.iptv.ui.theme.IptvPalette
 import com.indian.iptv.ui.theme.IptvTheme
 
 @OptIn(UnstableApi::class)
@@ -127,7 +133,7 @@ class PlayerActivity : ComponentActivity() {
     private var nextEpisodeInfo by mutableStateOf<NextEpisodeInfo?>(null)
 
     /**
-     * Set when the user dismisses the "Volgende aflevering"-overlay for the current
+     * Set when the user dismisses the "Next episode"-overlay for the current
      * episode. Suppresses the overlay AND the auto-advance for the remainder of this
      * episode; resets on every channel change.
      */
@@ -141,6 +147,15 @@ class PlayerActivity : ComponentActivity() {
      * hit rather than silently looping.
      */
     private var autoRetryCount = 0
+
+    /**
+     * How often a failed add-on stream may trigger a fresh lookup at the add-on.
+     *
+     * One retry is enough: the add-on hands out a new signed URL, and if that one is
+     * rejected too the source itself is unavailable — retrying forever would only
+     * hammer the add-on and keep the TV busy.
+     */
+    private var addonResolveCount = 0
 
     private var channelsLoaded = false
     private var pendingResumeMs = 0L
@@ -163,7 +178,7 @@ class PlayerActivity : ComponentActivity() {
     private var channelListNowJob: Job? = null
     private var openListWhenReady = false
 
-    /** Series context for ad-hoc episode queues, so auto-advanced episodes land in "Verder kijken". */
+    /** Series context for ad-hoc episode queues, so auto-advanced episodes land in "Continue Watching". */
     private class SeriesMeta(
         val seriesChannelId: String,
         val seriesName: String,
@@ -183,6 +198,16 @@ class PlayerActivity : ComponentActivity() {
         if (intent.getStringExtra(EXTRA_CHANNEL_ID) == null) { finish(); return }
 
         setContent {
+            // The player is a separate activity but shares the process-wide palette, so it
+            // has to re-apply the stored accent and glass setting in case the activity was
+            // recreated (or the app was cold-started straight into the player).
+            val accentArgb by IptvApp.get().settings.themeAccent
+                .collectAsState(initial = DEFAULT_THEME_ACCENT)
+            val glassOn by IptvApp.get().settings.glassEnabled
+                .collectAsState(initial = DEFAULT_GLASS_ENABLED)
+            LaunchedEffect(accentArgb) { IptvPalette.setAccent(Color(accentArgb)) }
+            LaunchedEffect(glassOn) { IptvPalette.setGlassEnabled(glassOn) }
+
             IptvTheme {
                 androidx.compose.foundation.layout.Box(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
                     PlayerScreen(
@@ -485,7 +510,7 @@ class PlayerActivity : ComponentActivity() {
                         val channel = channels.getOrNull(currentIndex) ?: return
                         when (channel.type) {
                             ContentType.SERIES -> {
-                                // If the user dismissed the "Volgende aflevering"-overlay
+                                // If the user dismissed the "Next episode"-overlay
                                 // they're done with the queue — respect that instead of
                                 // auto-advancing anyway.
                                 if (nextEpisodeCancelled) return
@@ -547,9 +572,47 @@ class PlayerActivity : ComponentActivity() {
                         val failedChannel = channel
                         val indexAtFailure = currentIndex
                         IptvApp.get().appScope.launch {
-                            val next = IptvApp.get().addonStreamResolver
-                                .onPlaybackFailure(failedChannel.id, failedUrl)
+                            val resolver = IptvApp.get().addonStreamResolver
+                            // 1. The next already-probed candidate, if the resolver has one.
+                            var next = resolver.onPlaybackFailure(failedChannel.id, failedUrl)
+                            // 2. Otherwise ask the add-on for a brand-new link. Public
+                            //    add-ons sign their CDN URLs with a short-lived token, so
+                            //    an expired link answers 403 — and only the add-on can
+                            //    mint a fresh one. The fresh lookup probes every provider
+                            //    it offers for the title, so a title with one dead and one
+                            //    healthy source still ends up with a link that works.
+                            if (next == null && addonResolveCount < MAX_ADDON_RESOLVE_RETRIES) {
+                                addonResolveCount++
+                                val addonUrls = IptvApp.get().settings.addonUrls.first()
+                                next = resolver.refresh(
+                                    failedChannel.id,
+                                    failedUrl,
+                                    addonUrls,
+                                    failedChannel.name,
+                                )
+                                // 3. Still nothing? The same channel is often published
+                                //    by another provider under a slightly different name
+                                //    ("… Cinema" vs "… Cinema Digital"), and that one
+                                //    usually still works.
+                                if (next == null) {
+                                    next = resolver.findSiblingSource(
+                                        failedChannel.id,
+                                        failedChannel.name,
+                                        addonUrls,
+                                    )?.stream
+                                }
+                            }
                             if (next != null) {
+                                // Remember the working link, so the next visit starts
+                                // with it instead of the one that just failed.
+                                runCatching {
+                                    dao.updateStream(
+                                        failedChannel.id,
+                                        next.url,
+                                        next.userAgent,
+                                        next.referrer,
+                                    )
+                                }
                                 withContext(Dispatchers.Main) {
                                     if (channels.getOrNull(indexAtFailure)?.id == failedChannel.id) {
                                         channels = channels.mapIndexed { i, c ->
@@ -583,8 +646,17 @@ class PlayerActivity : ComponentActivity() {
                     message = if (drmFailure) {
                         "This channel is DRM-protected and can't be played by the built-in player."
                     } else {
-                        httpStatus?.let { "HTTP $it · ${error.errorCodeName}" }
-                            ?: error.message ?: error.errorCodeName
+                        httpStatus?.let { status ->
+                            // 401/403 is what a CDN answers when the signed URL it was
+                            // given has expired — the usual reason a channel that
+                            // worked yesterday stops working today.
+                            if (status == 401 || status == 403) {
+                                "HTTP $status · the source rejected the request " +
+                                    "(its link has expired or the channel is unavailable)."
+                            } else {
+                                "HTTP $status · ${error.errorCodeName}"
+                            }
+                        } ?: error.message ?: error.errorCodeName
                     },
                     canSkip = channels.size > 1,
                 )
@@ -731,6 +803,7 @@ class PlayerActivity : ComponentActivity() {
         // Channel change resets the auto-retry budget: a dead stream on the previous
         // channel must not consume the budget for this new stream.
         autoRetryCount = 0
+        addonResolveCount = 0
         autoRetryJob?.cancel()
         // Reset the next-episode overlay state so a fresh episode starts the countdown
         // from scratch — without this, a user who dismissed the overlay on episode 3
@@ -771,6 +844,12 @@ class PlayerActivity : ComponentActivity() {
         if (Catchup.isCatchupId(channel.id)) return
         app.appScope.launch {
             app.settings.setLastWatched(profileId, channel.id)
+            // Live TV is recorded as "played" the moment it starts, so the Recently
+            // Played rail on the home screen is up to date even if the user kills the
+            // app without leaving the player.
+            if (channel.type == ContentType.TV) {
+                recordLiveTvPlayed(profileId, channel.id, System.currentTimeMillis())
+            }
             seriesMeta?.takeIf { channel.type == ContentType.SERIES }?.let { meta ->
                 dao.rememberEpisode(
                     WatchedEpisodeEntity(
@@ -912,13 +991,24 @@ class PlayerActivity : ComponentActivity() {
 
     private fun saveCurrentProgress() {
         val channel = channels.getOrNull(currentIndex) ?: return
-        if (channel.type == ContentType.TV || Catchup.isCatchupId(channel.id)) return
+        if (Catchup.isCatchupId(channel.id)) return
         val p = player ?: return
+        val profileId = IptvApp.get().activeProfileId.value
+        val updatedAt = System.currentTimeMillis()
+        if (channel.type == ContentType.TV) {
+            // Live TV has no meaningful resume point, but the user still expects the
+            // channels they just watched to show up in the "Recently Played" rail on
+            // the home screen. Store a zero-length marker: the continue-watching query
+            // ignores rows without a duration, so this never turns into a bogus resume
+            // point, while the "recently played" query — which only looks at the
+            // timestamp — picks it up.
+            recordLiveTvPlayed(profileId, channel.id, updatedAt)
+            return
+        }
         val pos = p.currentPosition
         val dur = p.duration
         if (pos <= 0 || dur <= 0) return
         val remaining = dur - pos
-        val profileId = IptvApp.get().activeProfileId.value
         // App scope: this also runs from onStop right before the activity (and its
         // lifecycleScope) is destroyed, and the final position must not be dropped.
         IptvApp.get().appScope.launch {
@@ -929,7 +1019,28 @@ class PlayerActivity : ComponentActivity() {
                     channelId = channel.id,
                     positionMs = savePos,
                     durationMs = dur,
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = updatedAt,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Writes the "this channel was just played" marker used by the Recently Played rail.
+     *
+     * Kept out of [saveCurrentProgress] because that method is also called when the
+     * player is torn down; the marker is cheap and idempotent, so it can safely run
+     * both when playback starts and when it stops.
+     */
+    private fun recordLiveTvPlayed(profileId: String, channelId: String, updatedAt: Long) {
+        IptvApp.get().appScope.launch {
+            dao.saveProgress(
+                WatchProgressEntity(
+                    profileId = profileId,
+                    channelId = channelId,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    updatedAt = updatedAt,
                 ),
             )
         }
@@ -1131,7 +1242,7 @@ class PlayerActivity : ComponentActivity() {
     private fun appendNumeric(digit: Int) {
         val current = numericInput
         // Don't let the user compose absurdly long numbers — 4 digits is plenty for an
-        // IPTV playlist (even 5000 zenders fits in 4).
+        // IPTV playlist (even 5000 channels fits in 4).
         if (current.length >= 4) return
         numericInput = current + digit
         numericJob?.cancel()
@@ -1178,7 +1289,7 @@ class PlayerActivity : ComponentActivity() {
         p.trackSelectionParameters = builder.build()
     }
 
-    /** Default aspect ratio and preferred audio/subtitle languages from Instellingen. */
+    /** Default aspect ratio and preferred audio/subtitle languages from Settings. */
     private fun applyPlayerPreferences(p: ExoPlayer) {
         val settings = IptvApp.get().settings
         lifecycleScope.launch {
@@ -1564,8 +1675,10 @@ class PlayerActivity : ComponentActivity() {
         private const val MAX_SUBTITLE_DELAY_MS = 10_000L
         /** Silent-retry budget for transient IO errors before showing the overlay. */
         private const val MAX_AUTO_RETRY = 1
+        /** How often a failed add-on stream may trigger a fresh lookup at the add-on. */
+        private const val MAX_ADDON_RESOLVE_RETRIES = 1
         private const val AUTO_RETRY_DELAY_MS = 1_500L
-        /** Remaining-playback threshold that triggers the "Volgende aflevering"-overlay. */
+        /** Remaining-playback threshold that triggers the "Next episode"-overlay. */
         const val NEXT_EPISODE_WINDOW_MS: Long = 15_000L
         private const val TAG = "PlayerActivity"
         private const val FRAME_RATE_SETTLE_MS = 2_500L
@@ -1583,7 +1696,7 @@ data class BannerInfo(
 )
 
 /**
- * Live state for the "Volgende aflevering"-overlay. Populated during the last
+ * Live state for the "Next episode"-overlay. Populated during the last
  * [NEXT_EPISODE_WINDOW_MS] of a series episode when the queue has another episode
  * waiting; the overlay counts down and the player auto-advances on zero.
  */

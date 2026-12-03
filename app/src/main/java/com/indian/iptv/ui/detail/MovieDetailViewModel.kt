@@ -68,7 +68,7 @@ data class MovieDetailState(
     val hasProgress: Boolean get() = positionMs > 0L && durationMs > 0L
     val progressFraction: Float
         get() = if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-    /** True when the user has effectively finished the movie — used to offer "afspelen" instead of "hervatten". */
+    /** True when the user has effectively finished the movie — used to offer "Play" instead of "Resume". */
     val watched: Boolean get() = hasProgress && progressFraction >= 0.95f
 }
 

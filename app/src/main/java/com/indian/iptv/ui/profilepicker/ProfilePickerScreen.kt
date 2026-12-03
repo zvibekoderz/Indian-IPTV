@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.indian.iptv.R
 import com.indian.iptv.data.db.ProfileEntity
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassSurface
 
 @Composable
 fun ProfilePickerScreen(
@@ -66,6 +68,13 @@ fun ProfilePickerScreen(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .padding(vertical = 32.dp)
+                .glassSurface(
+                    shape = RoundedCornerShape(32.dp),
+                    fallback = IptvPalette.BackgroundLift,
+                )
+                .padding(horizontal = 48.dp, vertical = 32.dp),
         ) {
             Text(
                 text = stringResource(R.string.profile_picker_title),

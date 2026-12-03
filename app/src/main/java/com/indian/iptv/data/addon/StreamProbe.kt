@@ -16,6 +16,28 @@ import java.util.concurrent.TimeUnit
  */
 object StreamProbe {
 
+    /**
+     * The outcome of one probe.
+     *
+     * [drm] is the interesting part: it is read from the manifest itself rather than
+     * from a hint in the add-on's answer. A DASH manifest with `<ContentProtection>`
+     * or an HLS playlist with a `SAMPLE-AES` key really is encrypted, while a link
+     * that merely *mentions* a ClearKey (because the add-on's own proxy is the one
+     * decrypting it) is perfectly playable.
+     *
+     * [status] carries the HTTP status the server answered with, if it answered at
+     * all. A 403/404 is proof that the link is broken; a timeout or a DNS failure
+     * says nothing about the link and must not be treated as one.
+     */
+    data class Result(
+        val playable: Boolean,
+        val drm: Boolean = false,
+        val status: Int? = null,
+    ) {
+        /** True when the server actively rejected the request. */
+        val rejected: Boolean get() = status != null && status >= 400
+    }
+
     // Dead CDN links are the norm on public add-ons. Keep the per-request
     // ceiling low so one unreachable host can't stall the whole search; the
     // caller also enforces an overall time budget.
@@ -27,23 +49,39 @@ object StreamProbe {
         .followSslRedirects(true)
         .build()
 
-    suspend fun isPlayable(url: String, headers: Map<String, String> = emptyMap()): Boolean =
+    /** True when the manifest is protected by a DRM system the player cannot open. */
+    fun isDrmManifest(body: String): Boolean {
+        if (body.contains("<ContentProtection", ignoreCase = true)) return true
+        return body.lineSequence().any { line ->
+            val key = line.trim()
+            if (!key.startsWith("#EXT-X-KEY:", ignoreCase = true)) return@any false
+            val encrypted = key.contains("METHOD=SAMPLE-AES", ignoreCase = true) ||
+                key.contains("METHOD=SAMPLE-AES-CTR", ignoreCase = true)
+            // KEYFORMAT="identity" is plain AES-128, which the player handles.
+            encrypted && !key.contains("KEYFORMAT=\"identity\"", ignoreCase = true)
+        }
+    }
+
+    suspend fun probe(url: String, headers: Map<String, String> = emptyMap()): Result =
         withContext(Dispatchers.IO) {
             runCatching {
                 val request = requestFor(url, headers)
                 client.newCall(request).execute().use { response ->
-                    if (!isSuccess(response.code)) return@withContext false
+                    if (!isSuccess(response.code)) {
+                        return@withContext Result(false, status = response.code)
+                    }
                     val isPlaylist = response.header("Content-Type").orEmpty()
                         .contains("mpegurl", true) ||
                         url.substringBefore('?').endsWith(".m3u8", true) ||
                         url.substringBefore('?').endsWith(".mpd", true)
-                    if (!isPlaylist) return@withContext true
+                    if (!isPlaylist) return@withContext Result(true)
 
                     val body = response.body?.string().orEmpty()
-                    if (body.isBlank()) return@withContext false
+                    if (body.isBlank()) return@withContext Result(false)
                     if (!body.contains("#EXTM3U", true) && !body.contains("<MPD", true)) {
-                        return@withContext false
+                        return@withContext Result(false)
                     }
+                    val drm = isDrmManifest(body)
 
                     // Providers often publish several variants. A broken first entry
                     // must not condemn an otherwise playable channel, so try a few.
@@ -58,18 +96,22 @@ object StreamProbe {
                             }.getOrNull()
                         }
                         .toList()
-                    if (entries.isEmpty()) return@withContext false
+                    if (entries.isEmpty()) return@withContext Result(false, drm)
 
-                    entries.any { absolute ->
+                    val playable = entries.any { absolute ->
                         runCatching {
                             client.newCall(requestFor(absolute, headers)).execute().use { segment ->
                                 isSuccess(segment.code)
                             }
                         }.getOrDefault(false)
                     }
+                    Result(playable, drm)
                 }
-            }.getOrDefault(false)
+            }.getOrDefault(Result(false))
         }
+
+    suspend fun isPlayable(url: String, headers: Map<String, String> = emptyMap()): Boolean =
+        probe(url, headers).playable
 
     private fun requestFor(url: String, headers: Map<String, String>): Request =
         Request.Builder().url(url).apply {

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Adaptive-icon foreground: the four-pointed "diamond spark" — the shape used by
+    Stremio's own branding. It sits inside the 66dp safe zone of the 108dp canvas so
+    no launcher mask can clip its points.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path android:pathData="M54,24 C60,39 69,48 84,54 C69,60 60,69 54,84 C48,69 39,60 24,54 C39,48 48,39 54,24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="24"
+                android:startY="24"
+                android:endX="84"
+                android:endY="84"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFE7E2FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- The play triangle tucked into the middle of the spark: "Indian IPTV" in one mark. -->
+    <path
+        android:pathData="M47,42 L47,66 L66,54 Z"
+        android:fillColor="#FF685CEE" />
+</vector>

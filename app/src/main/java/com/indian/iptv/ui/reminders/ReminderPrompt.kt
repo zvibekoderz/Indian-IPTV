@@ -1,7 +1,6 @@
 package com.indian.iptv.ui.reminders
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +34,7 @@ import com.indian.iptv.R
 import com.indian.iptv.data.DisplayNames
 import com.indian.iptv.data.db.ReminderEntity
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassSurface
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,7 +73,10 @@ private fun ReminderPrompt(
         modifier = Modifier
             .padding(40.dp)
             .width(460.dp)
-            .background(IptvPalette.SurfaceElevated, RoundedCornerShape(18.dp))
+            .glassSurface(
+                shape = RoundedCornerShape(18.dp),
+                fallback = IptvPalette.SurfaceElevated,
+            )
             .padding(22.dp),
     ) {
         Text(

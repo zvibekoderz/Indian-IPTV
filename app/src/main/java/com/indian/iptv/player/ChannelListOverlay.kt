@@ -47,6 +47,7 @@ import com.indian.iptv.R
 import com.indian.iptv.data.Channel
 import com.indian.iptv.ui.theme.FocusStyle
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassOverlay
 import com.indian.iptv.ui.theme.tvFocus
 
 /** One zap list in the in-player channel list: favourites or a category. */
@@ -87,7 +88,10 @@ fun ChannelListOverlay(
         modifier = modifier
             .width(PANEL_WIDTH)
             .fillMaxHeight()
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.92f))
+            .glassOverlay(
+                shape = RoundedCornerShape(0.dp),
+                fallback = IptvPalette.BackgroundDeep.copy(alpha = 0.92f),
+            )
             .padding(horizontal = 20.dp, vertical = 24.dp)
             .onPreviewKeyEvent { event ->
                 if (event.nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false

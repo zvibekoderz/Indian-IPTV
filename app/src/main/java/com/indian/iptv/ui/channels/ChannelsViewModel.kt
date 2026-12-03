@@ -43,7 +43,7 @@ data class Rail(
     val channels: List<Channel>,
     /**
      * When true, clicks on items in this rail skip the detail screen and play directly
-     * (with auto-resume if saved progress exists). Used for the "Verder kijken" rail.
+     * (with auto-resume if saved progress exists). Used for the "Continue Watching" rail.
      */
     val isDirectPlay: Boolean = false,
 )
@@ -56,6 +56,12 @@ data class ChannelsUiState(
     val selectedType: ContentType = ContentType.TV,
     /** Channels for the currently selected tab only. Keeps peak memory bounded. */
     val channels: List<Channel> = emptyList(),
+    /**
+     * [channels] narrowed down by the language/genre filters. Kept separate from
+     * [channels] so clearing a filter restores the full catalogue instead of leaving
+     * the app stuck on the filtered subset.
+     */
+    val filteredChannels: List<Channel> = emptyList(),
     /** Categories for the currently selected tab only. */
     val categories: List<String> = emptyList(),
     val searchQuery: String = "",
@@ -70,7 +76,15 @@ data class ChannelsUiState(
     val totalChannelCount: Int = 0,
     val lastRefreshAtMs: Long = 0L,
     val lastWatchedId: String? = null,
-    val favoriteIds: Set<String> = emptySet(),
+    /**
+     * Ids of the user's favourites, in the order the user chose.
+     *
+     * This is a **List**, not a Set: the order is part of the value. A Set compares
+     * equal regardless of order, and `MutableStateFlow.update` skips the write when the
+     * new value equals the old one — so with a Set a reorder was silently dropped and
+     * the rail never moved.
+     */
+    val favoriteIds: List<String> = emptyList(),
     /** Ids the user saved in the "Watchlist" (per profile). */
     val watchlistIds: Set<String> = emptySet(),
     /** Map of EPG channel key (tvg-id) → currently-airing programme title. */
@@ -85,13 +99,29 @@ data class ChannelsUiState(
      * recently updated. Episodes are represented as Channel objects with id prefixed
      * `xt-episode:` so MainActivity's click router sends them straight to the player.
      * Movies carry ContentType.MOVIE, episodes ContentType.SERIES — the rail filters by
-     * the current tab so each tab only shows its own "Verder kijken" items.
+     * the current tab so each tab only shows its own "Continue Watching" items.
      */
     val continueWatching: List<Channel> = emptyList(),
     /**
+     * Channels the user played most recently, newest first.
+     *
+     * Unlike [continueWatching] this is *not* filtered on "started but unfinished": live
+     * TV has no resume point, yet the channels the user just watched still belong on the
+     * home screen. Sourced straight from the `watch_progress` table joined with
+     * `channels`, so a channel outside the capped home list is still shown.
+     */
+    val recentlyPlayed: List<Channel> = emptyList(),
+    /**
+     * Whether the "Recently Played" rail is shown at all.
+     *
+     * Driven by the Settings switch. The data is still collected — the hero banner uses
+     * it as a fallback — only the rail is hidden.
+     */
+    val recentlyPlayedEnabled: Boolean = true,
+    /**
      * Id → progress fraction (0..1) for items with saved watch progress. Used by the card
      * rendering path to draw a thin progress bar across the bottom of any card whose id
-     * appears here — regardless of whether it's on the "Verder kijken" rail.
+     * appears here — regardless of whether it's on the "Continue Watching" rail.
      */
     val progressById: Map<String, Float> = emptyMap(),
     /**
@@ -105,13 +135,13 @@ data class ChannelsUiState(
      * Mirrors [popularSeries]: only populated when the Movies tab is active.
      */
     val popularMovies: List<Channel> = emptyList(),
-    /** "Nieuw in je catalogus" — items added in the past 14 days (Phase 6). */
+    /** "New in Catalogue" — items added in the past 14 days (Phase 6). */
     val recentlyAdded: List<Channel> = emptyList(),
     /** Ids from [recentlyAdded]; lets cards draw a "new" badge without rescanning the list. */
     val newlyAddedIds: Set<String> = emptySet(),
     val managingFavorites: Boolean = false,
     val recentSearches: List<String> = emptyList(),
-    /** Hero trailers autoplay (Instellingen → Weergave). */
+    /** Hero trailers autoplay (Settings → Weergave). */
     val trailersAutoplay: Boolean = true,
     val error: String? = null,
     /**
@@ -119,12 +149,17 @@ data class ChannelsUiState(
      * don't re-filter the catalogue (~40k items) on every recompose.
      */
     val playableChannels: List<Channel> = emptyList(),
-    /** TV channels the user has starred, in catalogue order. Only meaningful on the TV tab. */
+    /**
+     * The user's favourites for the current tab, in their chosen order.
+     *
+     * Read straight from the `favorites` table (joined with `channels`) so a favourite
+     * is never missing just because it falls outside the capped home-screen list.
+     */
     val favoriteChannels: List<Channel> = emptyList(),
     val hero: Channel? = null,
     /**
      * Featured rotation for the hero banner. Netflix-style: the first slot is the user's
-     * last-watched item (when present), the rest are drawn from the Populair-nu rail and
+     * last-watched item (when present), the rest are drawn from the Popular Now rail and
      * the first items of the main category rails. Capped so the carousel stays short
      * enough that every slot gets meaningful screen time.
      */
@@ -151,6 +186,7 @@ data class ChannelsUiState(
         const val WATCHLIST = "Watchlist"
         const val FAVORITES = "Favorites"
         const val CONTINUE_WATCHING = "Continue Watching"
+        const val RECENTLY_PLAYED = "Recently Played"
         const val POPULAR_NOW = "Popular Now"
         const val MAX_PER_RAIL = 200
         const val MAX_RAILS = 60
@@ -161,27 +197,27 @@ data class ChannelsUiState(
  * Pure derivations from raw state — no I/O, no allocation amplification. Hoisted out of
  * the data class so the ViewModel can run them off-main once per input change instead of
  * Compose re-evaluating them on every recomposition.
+ *
+ * Internal rather than private so the unit tests can exercise the rail building.
  */
-private object ChannelsDerivations {
+internal object ChannelsDerivations {
     fun playable(channels: List<Channel>): List<Channel> =
         channels.filter { it.streamUrl != null }
-
-    fun favorites(
-        selectedType: ContentType,
-        channels: List<Channel>,
-        favoriteIds: List<String>,
-    ): List<Channel> =
-        if (selectedType != ContentType.TV || favoriteIds.isEmpty()) emptyList()
-        else inFavoriteOrder(channels, favoriteIds)
 
     fun hero(
         selectedType: ContentType,
         channels: List<Channel>,
         lastWatchedId: String?,
+        recentlyPlayed: List<Channel> = emptyList(),
     ): Channel? {
         if (lastWatchedId != null) {
             channels.firstOrNull { it.id == lastWatchedId }?.let { return it }
         }
+        // The last-watched channel often lives outside the capped home list (add-on
+        // rows carry high sort indices), so the lookup above misses it. The Recently
+        // Played list comes straight from the database and therefore still knows it —
+        // use it as the fallback so the hero shows what the user actually watched.
+        recentlyPlayed.firstOrNull()?.let { return it }
         // Series rows carry a null streamUrl — clicking one opens the detail screen, not
         // the player. Requiring streamUrl here would blank the Series tab entirely.
         return if (selectedType == ContentType.SERIES) channels.firstOrNull()
@@ -202,10 +238,11 @@ private object ChannelsDerivations {
         popularMovies: List<Channel>,
         popularSeries: List<Channel>,
         continueWatching: List<Channel>,
+        recentlyPlayed: List<Channel> = emptyList(),
     ): List<Channel> {
-        if (channels.isEmpty()) return emptyList()
+        if (channels.isEmpty() && recentlyPlayed.isEmpty()) return emptyList()
         if (selectedType == ContentType.TV) {
-            return listOfNotNull(hero(selectedType, channels, lastWatchedId))
+            return listOfNotNull(hero(selectedType, channels, lastWatchedId, recentlyPlayed))
         }
         val seen = HashSet<String>()
         val out = mutableListOf<Channel>()
@@ -222,23 +259,25 @@ private object ChannelsDerivations {
         if (lastWatchedId != null) {
             tryAdd(channels.firstOrNull { it.id == lastWatchedId })
         }
-        // 2. Most recently started item in this tab.
+        // 2. Most recently played item in this tab.
+        tryAdd(recentlyPlayed.firstOrNull { it.type == selectedType })
+        // 3. Most recently started item in this tab.
         continueWatching.firstOrNull { it.type == selectedType }?.let(::tryAdd)
-        // 3. Top of the populair-nu rail for this tab.
+        // 4. Top of the Popular Now rail for this tab.
         val popular = when (selectedType) {
             ContentType.MOVIE -> popularMovies
             ContentType.SERIES -> popularSeries
             else -> emptyList()
         }
         popular.take(3).forEach(::tryAdd)
-        // 4. Representative first item from a diverse set of categories. `distinctBy`
+        // 5. Representative first item from a diverse set of categories. `distinctBy`
         //    groupTitle keeps the carousel visually varied.
         channels.asSequence()
             .filter { !it.logoUrl.isNullOrBlank() }
             .distinctBy { it.groupTitle }
             .take(HERO_CAROUSEL_MAX)
             .forEach(::tryAdd)
-        if (out.isEmpty()) hero(selectedType, channels, lastWatchedId)?.let(::tryAdd)
+        if (out.isEmpty()) hero(selectedType, channels, lastWatchedId, recentlyPlayed)?.let(::tryAdd)
         return out
     }
 
@@ -248,13 +287,40 @@ private object ChannelsDerivations {
         selectedType: ContentType,
         channels: List<Channel>,
         categories: List<String>,
-        favoriteIds: List<String>,
+        favoriteChannels: List<Channel>,
         continueWatching: List<Channel>,
         popularSeries: List<Channel>,
         popularMovies: List<Channel>,
+        recentlyPlayed: List<Channel> = emptyList(),
         watchlistIds: Set<String> = emptySet(),
+        showRecentlyPlayed: Boolean = true,
     ): List<Rail> {
-        if (channels.isEmpty()) return emptyList()
+        // The favourites rail is built from the favourites table, not from the
+        // (capped, filterable) home list — otherwise a starred channel outside that
+        // window would silently never appear. It is prepared before the early return
+        // below so it survives an empty or fully filtered catalogue.
+        val favouriteRail = if (favoriteChannels.isNotEmpty()) {
+            val title = if (selectedType == ContentType.TV) ChannelsUiState.FAVORITES else ChannelsUiState.MY_LIST
+            Rail(title, favoriteChannels.take(ChannelsUiState.MAX_PER_RAIL))
+        } else null
+        // "Recently Played" comes from the database (watch_progress ⋈ channels), so it
+        // also survives an empty or fully filtered catalogue — and it is the only rail
+        // the live-TV tab gets, because live TV has no resume points.
+        //
+        // On the VOD tabs the unfinished titles are already covered by "Continue
+        // Watching", so they are dropped here: the two rails then complement each other
+        // (still running vs. finished) instead of showing the same titles twice.
+        val inProgress = continueWatching.filter { it.type == selectedType }
+            .mapTo(HashSet()) { it.id }
+        val recentForRail = recentlyPlayed.filter { it.id !in inProgress }
+        val recentlyPlayedRail = if (showRecentlyPlayed && recentForRail.isNotEmpty()) {
+            Rail(
+                title = ChannelsUiState.RECENTLY_PLAYED,
+                channels = recentForRail.take(ChannelsUiState.MAX_PER_RAIL),
+                isDirectPlay = true,
+            )
+        } else null
+        if (channels.isEmpty()) return listOfNotNull(favouriteRail, recentlyPlayedRail)
         return buildList {
             if (selectedType != ContentType.TV) {
                 val cw = continueWatching.filter { it.type == selectedType }
@@ -268,19 +334,17 @@ private object ChannelsDerivations {
                     )
                 }
             }
+            recentlyPlayedRail?.let { add(it) }
             if (selectedType == ContentType.SERIES && popularSeries.isNotEmpty()) {
                 add(Rail(ChannelsUiState.POPULAR_NOW, popularSeries.take(ChannelsUiState.MAX_PER_RAIL)))
             }
             if (selectedType == ContentType.MOVIE && popularMovies.isNotEmpty()) {
                 add(Rail(ChannelsUiState.POPULAR_NOW, popularMovies.take(ChannelsUiState.MAX_PER_RAIL)))
             }
-            if (favoriteIds.isNotEmpty()) {
-                val favs = inFavoriteOrder(channels, favoriteIds)
-                if (favs.isNotEmpty()) {
-                    val title = if (selectedType == ContentType.TV) ChannelsUiState.FAVORITES else ChannelsUiState.MY_LIST
-                    add(Rail(title, favs.take(ChannelsUiState.MAX_PER_RAIL)))
-                }
-            }
+            // The favourites rail is built from the favourites table, not from the
+            // (capped, filterable) home list — otherwise a starred channel outside that
+            // window would silently never appear.
+            favouriteRail?.let { add(it) }
             // "Watchlist" is separate from favourites: a save-for-later queue that keeps
             // the curated list short. Only meaningful for VOD — TV has favourites already.
             if (selectedType != ContentType.TV && watchlistIds.isNotEmpty()) {
@@ -443,6 +507,21 @@ class ChannelsViewModel : ViewModel() {
                 .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
         }
 
+    /**
+     * The user's favourites for each content type, straight from the `favorites` table.
+     *
+     * Kept per type so switching tabs swaps the favourites rail instantly, and so the
+     * rail never depends on the capped home-screen channel list.
+     */
+    private val favoriteChannelsByType: Map<ContentType, StateFlow<List<Channel>>> =
+        ContentType.values().associateWith { type ->
+            activeProfileIdFlow
+                .flatMapLatest { profileId -> dao.observeFavoriteChannels(profileId, type.name) }
+                .map { rows -> rows.map { it.toDomain() } }
+                .flowOn(Dispatchers.Default)
+                .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        }
+
     init {
         app.settings.trailersAutoplay
             .onEach { on -> _state.update { it.copy(trailersAutoplay = on) } }
@@ -477,7 +556,7 @@ class ChannelsViewModel : ViewModel() {
             }
             .launchIn(viewModelScope)
 
-        // "Nieuw in je catalogus": observe channels added in the last 14 days. Window is
+        // "New in Catalogue": observe channels added in the last 14 days. Window is
         // computed once at subscription — fine since the rail is informative, not strict.
         val cutoff = System.currentTimeMillis() - RECENTLY_ADDED_WINDOW_MS
         selectedTypeFlow
@@ -511,9 +590,16 @@ class ChannelsViewModel : ViewModel() {
         // the active profile id changes so switching profiles swaps these lists atomically.
         activeProfileIdFlow
             .flatMapLatest { dao.observeFavoriteIds(it) }
-            // Insertion-ordered so the favourites rail follows the user's own order.
-            .map { LinkedHashSet(it) }
+            // Ordered, not a Set: the user's chosen order is part of the value, and a Set
+            // would make `MutableStateFlow.update` swallow a reorder as "no change".
             .onEach { ids -> _state.update { it.copy(favoriteIds = ids) } }
+            .launchIn(viewModelScope)
+
+        // The favourite channels of the current tab, in the user's order. This is what
+        // the favourites rail renders.
+        selectedTypeFlow
+            .flatMapLatest { type -> favoriteChannelsByType.getValue(type) }
+            .onEach { channels -> _state.update { it.copy(favoriteChannels = channels) } }
             .launchIn(viewModelScope)
 
         // Watchlist ("save for later") is per-profile, same pattern as favourites.
@@ -603,7 +689,7 @@ class ChannelsViewModel : ViewModel() {
 
         // Continue-watching list, merged across movies + series episodes. The Movies and
         // Series tabs each filter this list to their own type before rendering, so both
-        // tabs get a "Verder kijken" rail populated from the same source of truth.
+        // tabs get a "Continue Watching" rail populated from the same source of truth.
         activeProfileIdFlow.flatMapLatest { profileId ->
             combine(
                 dao.observeContinueWatching(
@@ -642,7 +728,24 @@ class ChannelsViewModel : ViewModel() {
             }
             .launchIn(viewModelScope)
 
-        // "Populair nu" rails (Movies + Series). Two layers of caching:
+        // "Recently Played" — the channels the user actually watched, newest first.
+        // Unlike continue-watching this is not limited to unfinished VOD: live TV has no
+        // resume point, but the channels the user just watched still belong on the home
+        // screen. The query joins `watch_progress` with `channels`, so entries outside
+        // the capped home list are included too.
+        app.settings.recentlyPlayedEnabled
+            .onEach { enabled -> _state.update { it.copy(recentlyPlayedEnabled = enabled) } }
+            .launchIn(viewModelScope)
+        combine(activeProfileIdFlow, selectedTypeFlow) { profileId, type -> profileId to type }
+            .flatMapLatest { (profileId, type) ->
+                dao.observeRecentlyPlayed(profileId, type.name, RECENT_LIMIT)
+            }
+            .map { rows -> rows.map { it.toDomain() } }
+            .flowOn(Dispatchers.Default)
+            .onEach { list -> _state.update { it.copy(recentlyPlayed = list) } }
+            .launchIn(viewModelScope)
+
+        // "Popular Now" rails (Movies + Series). Two layers of caching:
         //  1. The matched-IDs cache (24h) lets the rail render at cold start as soon as the
         //     catalogue Flow emits — no waiting on TMDB or 32k-row title normalisation.
         //  2. If the cache is stale/missing, we fetch TMDB and re-run matching in the
@@ -673,10 +776,12 @@ class ChannelsViewModel : ViewModel() {
                     selectedType = s.selectedType,
                     channels = s.channels,
                     categories = s.categories,
-                    favoriteIds = s.favoriteIds.toList(),
+                    favoriteChannels = s.favoriteChannels,
                     continueWatching = s.continueWatching,
                     popularSeries = s.popularSeries,
                     popularMovies = s.popularMovies,
+                    recentlyPlayed = s.recentlyPlayed,
+                    recentlyPlayedEnabled = s.recentlyPlayedEnabled,
                     lastWatchedId = s.lastWatchedId,
                     selectedLanguage = s.selectedLanguage,
                     selectedGenre = s.selectedGenre,
@@ -685,13 +790,18 @@ class ChannelsViewModel : ViewModel() {
             }
             .distinctUntilChanged()
             .map { inputs ->
+                val filtered = ChannelsDerivations.filterByLanguageAndGenre(
+                    inputs.channels,
+                    inputs.selectedLanguage,
+                    inputs.selectedGenre,
+                )
                 DerivedFields(
                     playable = ChannelsDerivations.playable(inputs.channels),
-                    favorites = ChannelsDerivations.favorites(
-                        inputs.selectedType, inputs.channels, inputs.favoriteIds,
-                    ),
                     hero = ChannelsDerivations.hero(
-                        inputs.selectedType, inputs.channels, inputs.lastWatchedId,
+                        inputs.selectedType,
+                        inputs.channels,
+                        inputs.lastWatchedId,
+                        inputs.recentlyPlayed,
                     ),
                     heroes = ChannelsDerivations.heroes(
                         inputs.selectedType,
@@ -700,22 +810,21 @@ class ChannelsViewModel : ViewModel() {
                         inputs.popularMovies,
                         inputs.popularSeries,
                         inputs.continueWatching,
+                        inputs.recentlyPlayed,
                     ),
                     rails = ChannelsDerivations.rails(
                         inputs.selectedType,
-                        inputs.channels,
+                        filtered,
                         inputs.categories,
-                        inputs.favoriteIds,
+                        inputs.favoriteChannels,
                         inputs.continueWatching,
                         inputs.popularSeries,
                         inputs.popularMovies,
+                        inputs.recentlyPlayed,
                         inputs.watchlistIds,
+                        showRecentlyPlayed = inputs.recentlyPlayedEnabled,
                     ),
-                    filteredChannels = ChannelsDerivations.filterByLanguageAndGenre(
-                        inputs.channels,
-                        inputs.selectedLanguage,
-                        inputs.selectedGenre,
-                    ),
+                    filteredChannels = filtered,
                 )
             }
             .flowOn(Dispatchers.Default)
@@ -723,11 +832,14 @@ class ChannelsViewModel : ViewModel() {
                 _state.update {
                     it.copy(
                         playableChannels = d.playable,
-                        favoriteChannels = d.favorites,
                         hero = d.hero,
                         heroes = d.heroes,
                         rails = d.rails,
-                        channels = d.filteredChannels,
+                        // NOTE: `channels` deliberately keeps the *unfiltered* list. It
+                        // used to be overwritten with the filtered one, which made the
+                        // filter impossible to undo and fed the derivation its own
+                        // output. The filtered view lives in `filteredChannels`.
+                        filteredChannels = d.filteredChannels,
                     )
                 }
                 // Warm TMDB cache for the hero rail so the trailer-key is ready when the
@@ -739,7 +851,7 @@ class ChannelsViewModel : ViewModel() {
         // Only refresh when the cached catalogue is stale. Running the 30-60s Xtream pull
         // on every cold start makes the Formuler feel sluggish. When we DO refresh, it
         // runs in the background — the user browses cached data immediately while the
-        // source-status pill shows "Vernieuwen…".
+        // source-status pill shows "Refresh…".
         viewModelScope.launch {
             val last = app.settings.lastRefreshSuccessAt.first()
             val ageMs = System.currentTimeMillis() - last
@@ -864,7 +976,7 @@ class ChannelsViewModel : ViewModel() {
     }
 
     /**
-     * Sets up a cache-first "Populair nu" rail. The matched channel IDs are the source of
+     * Sets up a cache-first "Popular Now" rail. The matched channel IDs are the source of
      * truth: seeded from the 24h cache on launch (so the rail appears the instant Room
      * emits channels), then refreshed in the background when stale. Each refresh overwrites
      * the IDs Flow, which fans out through the hydration combine below and re-emits the
@@ -925,11 +1037,14 @@ class ChannelsViewModel : ViewModel() {
         const val HOVER_SETTLE_MS = 350L
         const val CONTINUE_LIMIT = 20
         const val CONTINUE_FINISH_THRESHOLD_MS = 30_000L
+        // "Recently Played" keeps a longer tail than continue-watching: the user may
+        // want to jump back to a channel they watched earlier today.
+        const val RECENT_LIMIT = 30
         // One EPG tick per minute keeps the "Now on" labels live without hammering Room.
         const val EPG_TICK_MS = 60_000L
         // Catalogue cache older than this triggers an automatic refresh; newer is reused.
         const val FRESH_THRESHOLD_MS: Long = 6L * 3_600_000L
-        // Window for "Nieuw in je catalogus" rail — items added within the last 14 days.
+        // Window for "New in Catalogue" rail — items added within the last 14 days.
         const val RECENTLY_ADDED_WINDOW_MS: Long = 14L * 24 * 3_600_000L
     }
 }
@@ -951,10 +1066,12 @@ private data class DerivationInputs(
     val selectedType: ContentType,
     val channels: List<Channel>,
     val categories: List<String>,
-    val favoriteIds: List<String>,
+    val favoriteChannels: List<Channel>,
     val continueWatching: List<Channel>,
     val popularSeries: List<Channel>,
     val popularMovies: List<Channel>,
+    val recentlyPlayed: List<Channel>,
+    val recentlyPlayedEnabled: Boolean,
     val lastWatchedId: String?,
     val selectedLanguage: String?,
     val selectedGenre: String?,
@@ -963,7 +1080,6 @@ private data class DerivationInputs(
 
 private data class DerivedFields(
     val playable: List<Channel>,
-    val favorites: List<Channel>,
     val hero: Channel?,
     val heroes: List<Channel>,
     val rails: List<Rail>,
@@ -978,10 +1094,3 @@ internal fun normalizeForSearch(text: String): String =
 
 private val COMBINING_MARKS = Regex("\\p{M}+")
 
-/** Channels that are favourites, in the exact order the user chose.
- *  [favoriteIds] must be order-sensitive (a List), not a Set: reordering writes a new
- *  `position` for every row and the rail must reflect that immediately. */
-internal fun inFavoriteOrder(channels: List<Channel>, favoriteIds: List<String>): List<Channel> {
-    val byId = channels.associateBy { it.id }
-    return favoriteIds.mapNotNull { byId[it] }
-}

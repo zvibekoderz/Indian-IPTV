@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Adaptive-icon background: Stremio's purple gradient.
+    The foreground (the white "diamond spark") lives in ic_launcher_foreground.xml.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path android:pathData="M0,0 h108 v108 h-108 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF8C7CFF" />
+                <item android:offset="0.45" android:color="#FF685CEE" />
+                <item android:offset="1.0" android:color="#FF3A2585" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft glow in the upper-left, matching the specular highlight of the glass theme. -->
+    <path android:pathData="M0,0 h108 v108 h-108 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="26"
+                android:centerY="20"
+                android:gradientRadius="86"
+                android:type="radial">
+                <item android:offset="0.0" android:color="#55FFFFFF" />
+                <item android:offset="1.0" android:color="#00FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

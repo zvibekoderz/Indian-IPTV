@@ -73,13 +73,13 @@ abstract class IptvDatabase : RoomDatabase() {
          *    profile, drop the old table, and rename.
          */
         /**
-         * v11 → v12: per-profile "Bewaar voor later" watchlist, parallel to favourites.
+         * v11 → v12: per-profile "Save for Later" watchlist, parallel to favourites.
          * Phase 7.
          */
         /** v12 → v13: user-sortable favourites. Existing order (time added) is kept. */
         /**
-         * v13 → v14: films/series have one list ("Mijn lijst" = favourites). Everything the
-         * user saved in "Bewaar voor later" moves into it, appended in the order it was saved.
+         * v13 → v14: films/series have one list ("My List" = favourites). Everything the
+         * user saved in "Save for Later" moves into it, appended in the order it was saved.
          */
         /** v16 → v17: kids profiles. */
         private val MIGRATION_16_17 = object : Migration(16, 17) {
@@ -218,7 +218,7 @@ abstract class IptvDatabase : RoomDatabase() {
 
         /**
          * v10 → v11: track when each channel first appeared in the catalogue so the home
-         * screen can surface a "Nieuw in je catalogus" rail. Pre-existing rows get a
+         * screen can surface a "New in Catalogue" rail. Pre-existing rows get a
          * timestamp 30 days in the past so they DON'T pollute the "new" rail on first run
          * after upgrade; freshly added items get a current timestamp via the refresh path.
          */

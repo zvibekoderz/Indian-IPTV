@@ -16,7 +16,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
-/** Outcome of "Verbinding testen" in Instellingen. */
+/** Outcome of "Test Connection" in Settings. */
 sealed interface SourceTestResult {
     data class Ok(val live: Int, val movies: Int, val series: Int) : SourceTestResult
     data class Failed(val reason: Reason, val detail: String? = null) : SourceTestResult

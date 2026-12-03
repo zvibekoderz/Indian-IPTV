@@ -115,6 +115,18 @@ class IptvApp : Application(), ImageLoaderFactory {
             }
         }
 
+        // Drop the add-on links that were blacklisted while the player still ignored
+        // the request headers published by the add-on. Those "dead" links are fine —
+        // the probe simply looked unlike a browser — and keeping them would hide the
+        // affected titles for good. Runs once.
+        appScope.launch {
+            if (!settings.deadLinksHeadersReset.first()) {
+                runCatching { addonStreamResolver.clearDead() }
+                    .onFailure { android.util.Log.w("IptvApp", "Dead-link reset failed", it) }
+                settings.markDeadLinksHeadersReset()
+            }
+        }
+
         // Apply the nightly-refresh schedule on every app start AND reapply whenever the
         // user toggles the switch or changes the hour. Distinct-until-changed means that
         // incidental DataStore emissions don't re-enqueue the worker unnecessarily.

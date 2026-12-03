@@ -42,6 +42,7 @@ import com.indian.iptv.ui.channels.CategoryItem
 import com.indian.iptv.ui.channels.LogoCard
 import com.indian.iptv.ui.channels.PosterCard
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassSurface
 
 /**
  * Browse every category of one content type: category list on the left, all of its items
@@ -99,7 +100,10 @@ fun CategoriesScreen(
                 modifier = Modifier
                     .width(300.dp)
                     .fillMaxHeight()
-                    .background(IptvPalette.SurfaceElevated, RoundedCornerShape(14.dp))
+                    .glassSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        fallback = IptvPalette.SurfaceElevated,
+                    )
                     .padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {

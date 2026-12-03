@@ -31,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,11 +62,13 @@ import com.indian.iptv.data.addon.StremioAddon
 import com.indian.iptv.data.db.toDomain
 import com.indian.iptv.ui.channels.PosterCard
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassSurface
 import com.indian.iptv.ui.theme.tvFocus
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -352,6 +353,10 @@ fun AddonsScreen(
         delay(SEARCH_DEBOUNCE_MS)
         searching = true
         searchFailed = false
+        // Writes are scoped to this search, not to the composition: a superseded
+        // search must stop writing caches instead of piling up one file write per
+        // catalogue and per keystroke.
+        val searchScope = this
         try {
             val permits = Semaphore(MAX_PARALLEL_SEARCHES)
             val allCatalogs = manifests.entries
@@ -368,7 +373,7 @@ fun AddonsScreen(
                                 addon.catalog(catalog.type, catalog.id, currentTerm)
                             }.getOrDefault(emptyList<StremioAddon.Meta>())
                             if (remote.isNotEmpty()) {
-                                scope.launch {
+                                searchScope.launch {
                                     AddonCatalogCache.putSearch(
                                         index, catalog.type, catalog.id, currentTerm, remote,
                                     )
@@ -517,6 +522,22 @@ fun AddonsScreen(
                 addon, ref.sourceIndex, ref.type, meta, force = false,
             ).firstOrNull()
             if (best == null) {
+                // Every provider of this exact title is dead. The same channel is
+                // often published by another provider under a slightly different
+                // name ("… Cinema" vs "… Cinema Digital"), and that one usually
+                // still works.
+                val sibling = runCatching {
+                    app.addonStreamResolver.findSiblingSource(
+                        channel.id,
+                        channel.name,
+                        app.settings.addonUrls.first(),
+                    )
+                }.getOrNull()
+                if (sibling != null) {
+                    best = sibling.stream
+                }
+            }
+            if (best == null) {
                 val dead = app.addonStreamResolver.deadUrls()
                 val direct = runCatching { addon.streams(meta.type, meta.id) }
                     .getOrDefault(emptyList())
@@ -539,7 +560,14 @@ fun AddonsScreen(
                 }
             }
             loading = false
-            if (best != null) {
+            if (best == null) {
+                error = "No working direct stream found for ${channel.name}"
+            } else if (best.isDrm) {
+                // The add-on only offers a protected variant for this title. The
+                // bundled player cannot decrypt it, so say so instead of opening a
+                // player that is guaranteed to fail.
+                error = "${channel.name} is DRM-protected and can't be played by the built-in player."
+            } else {
                 // Remember the choice: the next tap starts instantly and a DRM link is
                 // never mistaken for a broken one. An existing list is kept as-is so the
                 // fallback candidates survive.
@@ -547,8 +575,6 @@ fun AddonsScreen(
                     AddonStreamCache.put(key, listOf(best))
                 }
                 onPlay(best.url, channel.name, streamHeaders(best), channel.id, resumeMs)
-            } else {
-                error = "No working direct stream found for ${channel.name}"
             }
         }
     }
@@ -758,8 +784,10 @@ fun AddonsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth(0.5f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(IptvPalette.SurfaceElevated)
+                        .glassSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            fallback = IptvPalette.SurfaceElevated,
+                        )
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

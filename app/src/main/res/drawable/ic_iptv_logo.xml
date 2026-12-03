@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    The IPTV wordmark used on the TV home-screen banner. The spark on the left is the
+    same four-pointed "diamond" as the launcher icon, in the Stremio purple.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="240dp"
@@ -7,29 +11,23 @@
     android:viewportHeight="100">
 
     <path
-        android:pathData="M50,50 m-46,0 a46,46 0 1,0 92,0 a46,46 0 1,0 -92,0"
-        android:strokeColor="#335E9BFF"
-        android:strokeWidth="1"
-        android:fillColor="#00000000" />
-    <path
-        android:pathData="M50,50 m-36,0 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0"
-        android:strokeColor="#665E9BFF"
-        android:strokeWidth="1.5"
-        android:fillColor="#00000000" />
-
-    <path android:pathData="M38,28 L38,72 L74,50 Z">
+        android:pathData="M50,16 C57,34 66,43 84,50 C66,57 57,66 50,84 C43,66 34,57 16,50 C34,43 43,34 50,16 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="38"
-                android:startY="28"
-                android:endX="74"
-                android:endY="72"
+                android:startX="16"
+                android:startY="16"
+                android:endX="84"
+                android:endY="84"
                 android:type="linear">
-                <item android:offset="0.0" android:color="#FF9CC3FF" />
-                <item android:offset="1.0" android:color="#FF3B7EE0" />
+                <item android:offset="0.0" android:color="#FF8C7CFF" />
+                <item android:offset="1.0" android:color="#FF4B31B8" />
             </gradient>
         </aapt:attr>
     </path>
+
+    <path
+        android:pathData="M42,35 L42,65 L62,50 Z"
+        android:fillColor="#FFFFFFFF" />
 
     <path
         android:pathData="M110,25 L122,25 L122,75 L110,75 Z"

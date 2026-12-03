@@ -31,10 +31,11 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.indian.iptv.R
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassSurface
 
 @Composable
 fun WelcomeScreen(onConfigure: () -> Unit) {
-    // A form sent from the phone lands in Instellingen: go there so it can be tested/saved.
+    // A form sent from the phone lands in Settings: go there so it can be tested/saved.
     val phoneSubmission by com.indian.iptv.data.settings.PhoneSetupServer.submission.collectAsState()
     androidx.compose.runtime.LaunchedEffect(phoneSubmission) {
         if (phoneSubmission != null) onConfigure()
@@ -131,8 +132,10 @@ private fun WizardStep(number: String, title: String, body: String) {
     Column(
         modifier = Modifier
             .width(220.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(IptvPalette.SurfaceElevated)
+            .glassSurface(
+                shape = RoundedCornerShape(16.dp),
+                fallback = IptvPalette.SurfaceElevated,
+            )
             .padding(18.dp),
         verticalArrangement = Arrangement.Top,
     ) {

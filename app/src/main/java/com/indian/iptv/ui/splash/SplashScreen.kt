@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.indian.iptv.R
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassSurface
 
 /**
  * Full-screen splash shown while the app is still resolving its initial state
@@ -53,7 +55,7 @@ import com.indian.iptv.ui.theme.IptvPalette
  *  - Ambient radial gradient backdrop matching the Channels screen so the swap
  *    to the real UI doesn't feel like a cut.
  *  - Logo that fades + gently eases in from a slight shrink.
- *  - "Kanalen worden geladen…" caption on a short delay so users on a genuinely
+ *  - "Loading channels…" caption on a short delay so users on a genuinely
  *    fast start aren't told the app was loading at all.
  *  - Indeterminate progress pill animating a highlight across its width.
  */
@@ -102,7 +104,13 @@ fun SplashScreen(message: String? = null) {
             Image(
                 painter = painterResource(R.drawable.ic_iptv_logo),
                 contentDescription = stringResource(R.string.app_name),
-                modifier = Modifier.size(width = 320.dp, height = 140.dp),
+                modifier = Modifier
+                    .size(width = 320.dp, height = 140.dp)
+                    .glassSurface(
+                        shape = RoundedCornerShape(28.dp),
+                        fallback = null,
+                    )
+                    .padding(horizontal = 28.dp, vertical = 18.dp),
             )
 
             Spacer(Modifier.height(28.dp))

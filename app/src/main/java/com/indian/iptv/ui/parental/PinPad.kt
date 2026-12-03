@@ -37,6 +37,8 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.indian.iptv.ui.theme.FocusStyle
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassContainerColor
+import com.indian.iptv.ui.theme.glassSurface
 import com.indian.iptv.ui.theme.tvFocus
 
 const val PIN_LENGTH = 4
@@ -144,7 +146,7 @@ private fun PadKey(label: String, modifier: Modifier, onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated,
+            containerColor = glassContainerColor(),
             contentColor = IptvPalette.TextPrimary,
             focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -152,6 +154,7 @@ private fun PadKey(label: String, modifier: Modifier, onClick: () -> Unit) {
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = modifier
             .size(72.dp)
+            .glassSurface(shape)
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, FocusStyle.ChipScale),
     ) {

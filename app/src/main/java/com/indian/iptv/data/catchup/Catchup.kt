@@ -17,7 +17,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.time.ZoneId
 
-/** Catch-up (terugkijken) on Xtream sources: which programmes can be replayed and from where. */
+/** Catch-up (replay) on Xtream sources: which programmes can be replayed and from where. */
 object Catchup {
 
     const val ID_PREFIX = "catchup:"

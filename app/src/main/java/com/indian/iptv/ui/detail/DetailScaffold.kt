@@ -46,6 +46,8 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.indian.iptv.ui.theme.FocusStyle
 import com.indian.iptv.ui.theme.IptvPalette
+import com.indian.iptv.ui.theme.glassContainerColor
+import com.indian.iptv.ui.theme.glassSurface
 import com.indian.iptv.ui.theme.tvFocus
 
 /**
@@ -175,7 +177,7 @@ fun DetailScaffold(
     }
 }
 
-/** One titled block below the header ("Verhaal", "Cast", "Vergelijkbaar", …). */
+/** One titled block below the header ("Story", "Cast", "More Like This", …). */
 fun TvLazyListScope.detailSection(
     key: String,
     title: String,
@@ -214,7 +216,7 @@ fun FocusableTextBlock(text: String, footer: List<String> = emptyList()) {
         onClick = {},
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = glassContainerColor(Color.Transparent),
             contentColor = IptvPalette.TextSecondary,
             focusedContainerColor = FocusStyle.Fill.copy(alpha = 0.5f),
             focusedContentColor = IptvPalette.TextPrimary,
@@ -222,6 +224,7 @@ fun FocusableTextBlock(text: String, footer: List<String> = emptyList()) {
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .fillMaxWidth(0.75f)
+            .glassSurface(shape)
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, focusedScale = 1f),
     ) {

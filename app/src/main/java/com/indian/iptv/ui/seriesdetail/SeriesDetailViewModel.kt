@@ -189,7 +189,7 @@ class SeriesDetailViewModel : ViewModel() {
                 },
                 onFailure = { err ->
                     _state.update {
-                        it.copy(loading = false, error = err.message ?: "Laden mislukt")
+                        it.copy(loading = false, error = err.message ?: "Loading failed")
                     }
                 },
             )
@@ -339,7 +339,7 @@ class SeriesDetailViewModel : ViewModel() {
         val ext = ep.containerExtension?.takeIf { it.isNotBlank() } ?: "mp4"
         val url = XtreamUrls.stream(config.host, "series", config.username, config.password, "$rawId.$ext")
         val epNum = ep.episodeNum?.asInt(0) ?: 0
-        val title = ep.title?.takeIf { it.isNotBlank() } ?: "Aflevering $epNum"
+        val title = ep.title?.takeIf { it.isNotBlank() } ?: "Episode $epNum"
         return Episode(
             id = "xt-episode:$rawId",
             rawId = rawId,

@@ -86,7 +86,7 @@ interface ChannelDao {
 
     /**
      * Channels added in the past [windowMs] milliseconds, sorted newest-first, capped to
-     * [limit] rows. Drives the "Nieuw in je catalogus" rail on the home screen.
+     * [limit] rows. Drives the "New in Catalogue" rail on the home screen.
      */
     @Query(
         "SELECT * FROM channels WHERE addedAt > :cutoff AND type = :type " +
@@ -99,7 +99,7 @@ interface ChannelDao {
     suspend fun replaceAll(channels: List<ChannelEntity>, categories: List<CategoryEntity>) {
         // Preserve addedAt across refreshes: a channel that already existed keeps its
         // original timestamp, only genuinely-new IDs get a fresh `now`. Without this the
-        // "Nieuw in je catalogus" rail would re-flood with every catalogue refresh.
+        // "New in Catalogue" rail would re-flood with every catalogue refresh.
         // On the very first import nothing is "new" — stamp 0 so the rail stays empty
         // instead of listing an arbitrary slice of the whole catalogue.
         val now = System.currentTimeMillis()
@@ -128,8 +128,42 @@ interface ChannelDao {
     @Query("SELECT channelId FROM favorites WHERE profileId = :profileId ORDER BY position ASC, addedAt ASC")
     fun observeFavoriteIds(profileId: String): Flow<List<String>>
 
+    /**
+     * The user's favourite channels of one content type, in the order the user chose.
+     *
+     * This joins `favorites` with `channels` instead of filtering the home-screen list.
+     * The home list is capped (15k TV rows) and can be narrowed further by the
+     * language/genre filters, so a favourite outside that window would never reach the
+     * favourites rail — the user would star a channel and see nothing happen.
+     */
+    @Query(
+        "SELECT channels.* FROM favorites " +
+            "INNER JOIN channels ON channels.id = favorites.channelId " +
+            "WHERE favorites.profileId = :profileId AND channels.type = :type " +
+            "ORDER BY favorites.position ASC, favorites.addedAt ASC",
+    )
+    fun observeFavoriteChannels(profileId: String, type: String): Flow<List<ChannelEntity>>
+
     @Query("SELECT * FROM favorites WHERE profileId = :profileId ORDER BY position ASC, addedAt ASC")
     suspend fun favoritesOrdered(profileId: String): List<FavoriteEntity>
+
+    /**
+     * The favourites of one content type, in the user's order.
+     *
+     * Positions are stored per row, so the list has to be filtered by type before a
+     * swap — otherwise "move up" could swap past a VOD favourite and look like a no-op
+     * on the TV favourites list.
+     */
+    @Query(
+        "SELECT favorites.* FROM favorites " +
+            "INNER JOIN channels ON channels.id = favorites.channelId " +
+            "WHERE favorites.profileId = :profileId AND channels.type = :type " +
+            "ORDER BY favorites.position ASC, favorites.addedAt ASC",
+    )
+    suspend fun favoritesOrderedOfType(profileId: String, type: String): List<FavoriteEntity>
+
+    @Query("SELECT type FROM channels WHERE id = :id LIMIT 1")
+    suspend fun channelType(id: String): String?
 
     @Query("UPDATE favorites SET position = :position WHERE profileId = :profileId AND channelId = :id")
     suspend fun setFavoritePosition(profileId: String, id: String, position: Long)
@@ -137,7 +171,11 @@ interface ChannelDao {
     /** Swap a favourite with its neighbour (delta -1 = up, +1 = down). */
     @androidx.room.Transaction
     suspend fun moveFavorite(profileId: String, id: String, delta: Int) {
-        val list = favoritesOrdered(profileId)
+        // Reorder within the channel's own content type only: the TV favourites list and
+        // the VOD favourites list are shown separately, so a swap must never step over a
+        // favourite of the other type.
+        val type = channelType(id) ?: return
+        val list = favoritesOrderedOfType(profileId, type)
         val from = list.indexOfFirst { it.channelId == id }
         val to = from + delta
         if (from < 0 || to !in list.indices) return
@@ -159,7 +197,7 @@ interface ChannelDao {
     @Query("DELETE FROM favorites WHERE profileId = :profileId AND channelId = :id")
     suspend fun removeFavorite(profileId: String, id: String)
 
-    // ── Watchlist ("Bewaar voor later", Phase 7) ─────────────────────────
+    // ── Watchlist ("Save for Later", Phase 7) ─────────────────────────
 
     @Query("SELECT channelId FROM watchlist WHERE profileId = :profileId")
     fun observeWatchlistIds(profileId: String): Flow<List<String>>
@@ -313,6 +351,24 @@ interface ChannelDao {
         limit: Int,
     ): Flow<List<ContinueWatchingEpisodeRow>>
 
+    /**
+     * Channels the user played most recently, newest first.
+     *
+     * "Recently Played" is deliberately *not* derived from [observeContinueWatching]:
+     * live TV has no meaningful resume point, but the user still expects the channels
+     * they just watched to show up on the home screen. The join with `channels` also
+     * drops progress rows whose channel disappeared from the catalogue, and keeps
+     * episode rows (`xt-episode:…`, not in `channels`) out of the rail.
+     */
+    @Query(
+        "SELECT c.* FROM channels c " +
+            "INNER JOIN watch_progress w ON c.id = w.channelId " +
+            "WHERE w.profileId = :profileId AND c.type = :type " +
+            "ORDER BY w.updatedAt DESC " +
+            "LIMIT :limit",
+    )
+    fun observeRecentlyPlayed(profileId: String, type: String, limit: Int): Flow<List<ChannelEntity>>
+
     @Query(
         "SELECT w.updatedAt FROM watch_progress w " +
             "WHERE w.profileId = :profileId AND w.channelId = :channelId LIMIT 1",
@@ -424,6 +480,25 @@ interface ChannelDao {
 
     @Query("SELECT * FROM channels WHERE id LIKE 'addon:%' AND type = :type ORDER BY sortIndex ASC LIMIT :limit")
     fun observeAddonChannels(type: String, limit: Int = 20_000): Flow<List<ChannelEntity>>
+
+    /**
+     * Imported add-on channels whose name looks like [query].
+     *
+     * Used to find a sibling source for a channel whose own provider is dead: the
+     * CNCVerse Bridge publishes the same channel under several providers, and each
+     * provider is a separate title ("Colors Kannada Cinema" and "Colors Kannada
+     * Cinema Digital" are the same channel on two different CDNs).
+     */
+    @Query(
+        "SELECT * FROM channels WHERE id LIKE 'addon:%' AND id != :excludeId AND " +
+            "(name LIKE '%' || :query || '%' OR groupTitle LIKE '%' || :query || '%') " +
+            "ORDER BY sortIndex ASC LIMIT :limit",
+    )
+    suspend fun addonChannelsLike(
+        query: String,
+        excludeId: String,
+        limit: Int = 50,
+    ): List<ChannelEntity>
 
     @Query("SELECT url FROM addon_dead_streams")
     fun observeDeadAddonUrls(): Flow<List<String>>

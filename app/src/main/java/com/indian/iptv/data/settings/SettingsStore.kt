@@ -19,6 +19,15 @@ const val DEFAULT_M3U_URL = "https://iptv-org.github.io/iptv/countries/in.m3u"
 /** No add-on source is pre-filled; all URLs come from the user's Settings form. */
 val DEFAULT_ADDON_URLS: List<String> = emptyList()
 
+/** Stremio's brand purple — the default accent colour of the app. */
+const val DEFAULT_THEME_ACCENT: Int = 0xFF685CEE.toInt()
+
+/** The liquid-glass layer is on out of the box; the Settings switch turns it off. */
+const val DEFAULT_GLASS_ENABLED: Boolean = true
+
+/** The "Recently Played" rail is on out of the box; the Settings switch hides it. */
+const val DEFAULT_RECENTLY_PLAYED_ENABLED: Boolean = true
+
 class SettingsStore(private val context: Context) {
 
     val sourceConfig: Flow<SourceConfig?> = context.dataStore.data.map { prefs ->
@@ -148,6 +157,23 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[ADDON_URLS_MIGRATED] = true }
     }
 
+    /**
+     * Whether the dead-link store has already been cleared for the missing-headers bug.
+     *
+     * Add-ons publish the request headers their CDN needs in
+     * `behaviorHints.proxyHeaders.request`. The player used to ignore that block, so
+     * hotlink-protected CDNs answered 404 and perfectly good streams were written to
+     * the dead-link store. Those entries are false negatives: the links are fine, the
+     * probe simply did not look like a browser. They have to be dropped once, otherwise
+     * the affected titles stay invisible ("no streams found") forever.
+     */
+    val deadLinksHeadersReset: Flow<Boolean> =
+        context.dataStore.data.map { it[DEAD_LINKS_HEADERS_RESET] ?: false }
+
+    suspend fun markDeadLinksHeadersReset() {
+        context.dataStore.edit { prefs -> prefs[DEAD_LINKS_HEADERS_RESET] = true }
+    }
+
     suspend fun setAddonUrls(urls: List<String>) {
         val clean = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         context.dataStore.edit { prefs ->
@@ -275,7 +301,7 @@ class SettingsStore(private val context: Context) {
 
     /**
      * Epoch millis of the last time the user picked a profile (cold start picker or the
-     * "Wisselen van profiel" shortcut). Used to gate the cold-start profile picker —
+     * "Switch profile" shortcut). Used to gate the cold-start profile picker —
      * within [PROFILE_SESSION_WINDOW_MS] of the last pick the picker is skipped and the
      * app boots straight into Channels.
      */
@@ -288,7 +314,7 @@ class SettingsStore(private val context: Context) {
 
     /**
      * Automatic nightly refresh. Disabled by default so we don't silently burn the user's
-     * bandwidth if they never open Instellingen. Hour is 0..23 in local time; minutes are
+     * bandwidth if they never open Settings. Hour is 0..23 in local time; minutes are
      * always :00 — a single knob is enough and avoids a fiddly minute-picker on the remote.
      */
     val autoRefreshEnabled: Flow<Boolean> =
@@ -326,6 +352,57 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setFrameRateMatching(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[FRAME_RATE_MATCHING] = enabled }
+    }
+
+    /**
+     * Accent colour of the app, as an ARGB int.
+     *
+     * Defaults to Stremio's brand purple. The value is applied by the theme to every
+     * accent-driven surface in the app (rails, cards, overlays, focus highlights), so
+     * changing it re-themes everything at once.
+     */
+    val themeAccent: Flow<Int> =
+        context.dataStore.data.map { it[THEME_ACCENT] ?: DEFAULT_THEME_ACCENT }
+
+    suspend fun setThemeAccent(argb: Int) {
+        context.dataStore.edit { prefs -> prefs[THEME_ACCENT] = argb }
+    }
+
+    /**
+     * Whether the "Recently Played" rail is shown on the home screen.
+     *
+     * On by default: the rail is how the user gets back to what they just watched.
+     * The switch in Settings hides it for people who prefer the plain catalogue.
+     * The data itself is never deleted — switching the rail back on brings it
+     * straight back.
+     */
+    val recentlyPlayedEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[RECENTLY_PLAYED_ENABLED] ?: DEFAULT_RECENTLY_PLAYED_ENABLED }
+
+    suspend fun setRecentlyPlayedEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[RECENTLY_PLAYED_ENABLED] = enabled }
+    }
+
+    /**
+     * Whether the liquid-glass layer is active.
+     *
+     * On by default: the app is built around frosted panels, so a fresh install should
+     * show them. The "Glass layer" switch in Settings turns the effect off (and back on)
+     * without a restart — the setting is persisted here and applied by the theme.
+     *
+     * Read from the versioned key (see [GLASS_ENABLED_V2]) so installs that still carry
+     * the old, always-false value start out with the layer visible again.
+     */
+    val glassEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[GLASS_ENABLED_V2] ?: DEFAULT_GLASS_ENABLED }
+
+    suspend fun setGlassEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[GLASS_ENABLED_V2] = enabled
+            // Drop the stale key so it cannot resurface if the setting is ever renamed
+            // back. Keeping it around only invites confusion.
+            prefs.remove(GLASS_ENABLED)
+        }
     }
 
     /** Player defaults. Aspect: "FIT" | "FILL" | "ZOOM". Languages: ISO 639-1, "" = no preference. */
@@ -425,6 +502,8 @@ class SettingsStore(private val context: Context) {
         val ADDON_BOOT_RESOLUTION = booleanPreferencesKey("addon_boot_resolution")
         val LAST_ADDON_RESOLUTION = stringPreferencesKey("last_addon_resolution")
         val ADDON_URLS_MIGRATED = booleanPreferencesKey("addon_urls_migrated")
+        val DEAD_LINKS_HEADERS_RESET = booleanPreferencesKey("dead_links_headers_reset")
+        val RECENTLY_PLAYED_ENABLED = booleanPreferencesKey("recently_played_enabled")
         val LAST_ADDON_RESOLUTION_AT = longPreferencesKey("last_addon_resolution_at")
         val BRIDGE_FAVOURITES = stringPreferencesKey("bridge_tv_favourites")
         val BRIDGE_FAVOURITE_DISMISSALS = stringPreferencesKey("bridge_tv_favourite_dismissals")
@@ -444,6 +523,18 @@ class SettingsStore(private val context: Context) {
         val SUBTITLE_LANGUAGE = stringPreferencesKey("subtitle_language")
         val AUTO_REFRESH_HOUR = intPreferencesKey("auto_refresh_hour")
         val CATEGORY_FILTER = stringPreferencesKey("category_filter")
+        val THEME_ACCENT = intPreferencesKey("theme_accent")
+        val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
+        /**
+         * Current home of the glass-layer switch.
+         *
+         * The original `glass_enabled` key was written while the layer still defaulted
+         * to OFF, so every install that has ever opened the app has `false` stored
+         * under it — the effect was invisible and the switch had nothing to show. The
+         * setting moved to a versioned key so existing installs pick up the new
+         * default (ON) exactly once, while the switch keeps working from then on.
+         */
+        val GLASS_ENABLED_V2 = booleanPreferencesKey("glass_enabled_v2")
         const val TYPE_M3U = "m3u"
         const val TYPE_XTREAM = "xtream"
         const val RECENT_SEARCHES_MAX = 6
