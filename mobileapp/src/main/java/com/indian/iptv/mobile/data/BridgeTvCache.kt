@@ -11,6 +11,8 @@ data class WorkingChannel(
     val meta: StremioAddon.Meta,
     val stream: StremioAddon.Stream,
     val catalogName: String,
+    /** Root URL of the add-on that published the channel. */
+    val addonBaseUrl: String? = null,
 )
 
 /**
@@ -154,8 +156,10 @@ object BridgeTvCache {
                 .put("releaseInfo", item.meta.releaseInfo)
                 .put("streamUrl", item.stream.url)
                 .put("streamLabel", item.stream.label)
+                .put("streamDrm", item.stream.isDrm)
                 .put("headers", headers)
-                .put("catalogName", item.catalogName),
+                .put("catalogName", item.catalogName)
+                .put("addonBaseUrl", item.addonBaseUrl),
             )
         }
     }
@@ -179,8 +183,14 @@ object BridgeTvCache {
                 description = obj.optString("description").ifEmpty { null },
                 releaseInfo = obj.optString("releaseInfo").ifEmpty { null },
             ),
-            stream = StremioAddon.Stream(streamUrl, obj.optString("streamLabel"), headers),
+            stream = StremioAddon.Stream(
+                streamUrl,
+                obj.optString("streamLabel"),
+                headers,
+                isDrm = obj.optBoolean("streamDrm"),
+            ),
             catalogName = obj.optString("catalogName"),
+            addonBaseUrl = obj.optString("addonBaseUrl").takeIf { it.isNotBlank() },
         )
     }
 

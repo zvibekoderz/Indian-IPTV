@@ -20,6 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -47,81 +51,99 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.indian.iptv.mobile.data.AddonConnection
+import com.indian.iptv.mobile.data.CatalogEntry
 import com.indian.iptv.mobile.data.Channel
 import com.indian.iptv.mobile.data.Settings
+import com.indian.iptv.mobile.data.StreamEntry
 import com.indian.iptv.mobile.data.StremioAddon
-import kotlinx.coroutines.launch
+import com.indian.iptv.mobile.data.StremioAddons
 
-/** Touch-first browser for Stremio-compatible add-on catalogues. */
+/** One title of a catalogue, together with the add-on that published it. */
+private data class MetaEntry(val meta: StremioAddon.Meta, val addon: StremioAddon)
+
+/**
+ * Touch-first browser for Stremio-compatible add-on catalogues.
+ *
+ * Several add-ons can be connected at once: their catalogues are merged into
+ * one list, and a title that one add-on cannot resolve is looked up in the
+ * others. The catalogue can also be searched, both on the add-on's own
+ * `search=` endpoint and locally, so a search never shows unrelated titles.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Unit) {
-    val savedUrl = remember { settings.addonUrl }
+    var urls by remember { mutableStateOf(settings.addonUrls) }
+    var input by remember { mutableStateOf("") }
+    // Bumped by the Connect button to force a fresh round of manifest reads.
+    var connectKey by remember { mutableIntStateOf(0) }
 
-    var input by remember { mutableStateOf(savedUrl) }
-    var activeUrl by remember { mutableStateOf(savedUrl) }
-    var addon by remember { mutableStateOf<StremioAddon?>(null) }
-    var manifest by remember { mutableStateOf<StremioAddon.Manifest?>(null) }
+    var connections by remember { mutableStateOf<List<AddonConnection>>(emptyList()) }
+    var catalogEntries by remember { mutableStateOf<List<CatalogEntry>>(emptyList()) }
+    var selectedKey by remember { mutableStateOf("") }
+    var metas by remember { mutableStateOf<List<MetaEntry>>(emptyList()) }
+    var pendingMeta by remember { mutableStateOf<MetaEntry?>(null) }
+    var streams by remember { mutableStateOf<List<StreamEntry>>(emptyList()) }
+    var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    var selectedIndex by remember { mutableIntStateOf(0) }
-    var metas by remember { mutableStateOf<List<StremioAddon.Meta>>(emptyList()) }
-    var pendingMeta by remember { mutableStateOf<StremioAddon.Meta?>(null) }
-    var streams by remember { mutableStateOf<List<StremioAddon.Stream>>(emptyList()) }
-
-    LaunchedEffect(activeUrl) {
-        if (activeUrl.isBlank()) {
-            addon = null
-            manifest = null
-            return@LaunchedEffect
-        }
-        val instance = StremioAddon.create(activeUrl)
-        if (instance == null) {
-            addon = null
-            manifest = null
-            error = "Enter a valid http(s) add-on URL"
-            return@LaunchedEffect
-        }
-        loading = true
-        error = null
-        manifest = null
-        runCatching { instance.manifest() }
-            .onSuccess { loaded ->
-                addon = instance
-                manifest = loaded
-                selectedIndex = 0
-            }
-            .onFailure { addon = null; error = it.message ?: "Couldn't reach the add-on" }
-        loading = false
-    }
-
-    val catalogs = manifest?.catalogs.orEmpty()
-    val selectedCatalog = catalogs.getOrNull(selectedIndex)
-
-    LaunchedEffect(addon, selectedCatalog?.type, selectedCatalog?.id) {
-        val current = addon
-        val catalog = selectedCatalog
-        if (current == null || catalog == null) {
+    // Connect every configured add-on. One unreachable add-on must not stop the
+    // others, so the failures are reported per add-on instead of thrown.
+    LaunchedEffect(urls, connectKey) {
+        val addons = StremioAddons(urls)
+        if (addons.isEmpty) {
+            connections = emptyList()
+            catalogEntries = emptyList()
             metas = emptyList()
             return@LaunchedEffect
         }
         loading = true
         error = null
-        runCatching { current.catalog(catalog.type, catalog.id) }
-            .onSuccess { metas = it }
+        val connected = addons.connect()
+        connections = connected
+        catalogEntries = addons.catalogs(connected)
+        selectedKey = ""
+        loading = false
+        if (connected.none { it.isReady }) {
+            error = connected.firstNotNullOfOrNull { it.error } ?: "Couldn't reach any add-on"
+        }
+    }
+
+    // The catalogue that is currently open — used for the empty-state text.
+    val selectedLabel = catalogEntries.firstOrNull { it.key == selectedKey }?.label.orEmpty()
+
+    // Load the selected catalogue — with the search term when one is typed.
+    LaunchedEffect(selectedKey, query, connections, catalogEntries) {
+        val entry = catalogEntries.firstOrNull { it.key == selectedKey } ?: return@LaunchedEffect
+        val current = connections.firstOrNull { it.addon.baseUrl == entry.addon.baseUrl } ?: return@LaunchedEffect
+        if (!current.isReady) {
+            metas = emptyList()
+            return@LaunchedEffect
+        }
+        loading = true
+        error = null
+        val term = query.trim().takeIf { it.isNotEmpty() }
+        runCatching { entry.addon.catalog(entry.catalog.type, entry.catalog.id, term) }
+            .onSuccess { found ->
+                // The add-on's search endpoint is generous — it happily answers
+                // with titles that do not match — so the result is filtered here.
+                metas = found
+                    .filter { term == null || it.name.contains(term, ignoreCase = true) }
+                    .map { MetaEntry(it, entry.addon) }
+            }
             .onFailure { error = it.message ?: "Couldn't load catalogue" }
         loading = false
     }
 
+    // Load the streams of the picked title.
     LaunchedEffect(pendingMeta) {
-        val meta = pendingMeta
-        val current = addon
+        val entry = pendingMeta ?: return@LaunchedEffect
+        val addons = StremioAddons(urls)
         streams = emptyList()
-        if (meta == null || current == null) return@LaunchedEffect
         loading = true
         error = null
-        runCatching { current.streams(meta.type, meta.id) }
+        runCatching { addons.streams(entry.meta.type, entry.meta.id, entry.addon) }
             .onSuccess { found ->
                 streams = found
                 if (found.isEmpty()) error = "No direct-playable stream for this title"
@@ -133,7 +155,7 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Add-ons") },
+                title = { Text("Film and series") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -148,123 +170,219 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
                 .padding(padding),
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("Add-on URL (manifest.json or host)") },
-                    placeholder = { Text("http://127.0.0.1:8080/manifest.json") },
-                )
+                Text("Connected add-ons", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                if (urls.isEmpty()) {
+                    Text(
+                        "No add-on connected yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    urls.forEach { url ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    connectionLabel(url, connections),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    url,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = {
+                                val next = urls - url
+                                urls = next
+                                settings.addonUrls = next
+                            }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Remove add-on")
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Add-on URL (manifest.json or host)") },
+                        placeholder = { Text("http://127.0.0.1:8080/manifest.json") },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    IconButton(
+                        onClick = {
+                            val trimmed = input.trim()
+                            if (trimmed.isEmpty()) return@IconButton
+                            val next = (urls + trimmed).distinct()
+                            urls = next
+                            settings.addonUrls = next
+                            input = ""
+                        },
+                        enabled = input.isNotBlank(),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Add add-on")
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 Button(
-                    onClick = {
-                        settings.addonUrl = input
-                        activeUrl = input
-                    },
+                    onClick = { connectKey++ },
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = urls.isNotEmpty(),
                 ) { Text("Connect") }
                 Text(
                     text = "CNCVerse Bridge shows this URL when its server is running. " +
                         "Use 127.0.0.1 when Bridge runs on this phone, or a LAN address " +
-                        "when it runs on a computer.",
+                        "when it runs on a computer. Add as many add-ons as you like — " +
+                        "their catalogues are merged.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
+            connections.forEach { connection ->
+                connection.error?.let { message ->
+                    Text(
+                        "${connection.name}: $message",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
             when {
-                loading && manifest == null -> Box(
+                loading && catalogEntries.isEmpty() -> Box(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) { CircularProgressIndicator() }
 
-                error != null && manifest == null -> Column(
+                error != null && catalogEntries.isEmpty() -> Column(
                     Modifier.padding(16.dp),
                 ) { Text(error ?: "Add-on unavailable", color = MaterialTheme.colorScheme.error) }
 
-                manifest == null -> Text(
+                catalogEntries.isEmpty() -> Text(
                     "Enter an add-on URL above and tap Connect.",
                     modifier = Modifier.padding(16.dp),
                 )
 
                 else -> {
-                    Text(
-                        text = manifest?.name.orEmpty(),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(catalogEntries, key = { it.key }) { entry ->
+                            FilterChip(
+                                selected = entry.key == selectedKey,
+                                onClick = { selectedKey = entry.key },
+                                label = {
+                                    Text(
+                                        if (connections.size > 1) {
+                                            "${entry.label} · ${entry.addonName}"
+                                        } else {
+                                            entry.label
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        singleLine = true,
+                        label = { Text("Search this catalogue") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     )
-                    if (catalogs.isEmpty()) {
-                        Text(
-                            "This add-on publishes no catalogues.",
-                            modifier = Modifier.padding(16.dp),
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(16.dp)
+                                .size(20.dp),
+                            strokeWidth = 2.dp,
                         )
-                    } else {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(catalogs) { catalog ->
-                                FilterChip(
-                                    selected = catalog === selectedCatalog,
-                                    onClick = { selectedIndex = catalogs.indexOf(catalog) },
-                                    label = { Text("${catalog.name} · ${catalog.type}") },
+                    }
+                    error?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
+                        if (metas.isEmpty() && !loading) {
+                            item {
+                                Text(
+                                    if (query.isBlank()) {
+                                        "No titles in ${selectedLabel.ifBlank { "this catalogue" }}."
+                                    } else {
+                                        "No title matches \"$query\"."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(16.dp),
                                 )
                             }
                         }
-                        if (loading) {
-                            CircularProgressIndicator(
+                        items(metas, key = { it.meta.type + it.meta.id }) { entry ->
+                            val meta = entry.meta
+                            Row(
                                 modifier = Modifier
-                                    .padding(16.dp)
-                                    .size(20.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        }
-                        error?.let {
-                            Text(
-                                it,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                            )
-                        }
-                        LazyColumn(
-                            Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 24.dp),
-                        ) {
-                            items(metas, key = { it.type + it.id }) { meta ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { pendingMeta = meta }
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val poster = meta.poster
-                                    if (poster != null) {
-                                        AsyncImage(
-                                            model = poster,
-                                            contentDescription = meta.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(width = 60.dp, height = 88.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                                        )
-                                        Spacer(Modifier.width(12.dp))
-                                    }
-                                    Column(Modifier.weight(1f)) {
+                                    .fillMaxWidth()
+                                    .clickable { pendingMeta = entry }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val poster = meta.poster
+                                if (poster != null) {
+                                    AsyncImage(
+                                        model = poster,
+                                        contentDescription = meta.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 60.dp, height = 88.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        meta.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val subtitle = meta.releaseInfo ?: meta.type
+                                    Text(
+                                        subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (meta.isDrm) {
                                         Text(
-                                            meta.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val subtitle = meta.releaseInfo ?: meta.type
-                                        Text(
-                                            subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            "DRM protected",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
                                         )
                                     }
                                 }
@@ -276,7 +394,8 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
         }
     }
 
-    pendingMeta?.let { meta ->
+    pendingMeta?.let { entry ->
+        val meta = entry.meta
         AlertDialog(
             onDismissRequest = { pendingMeta = null },
             title = { Text(meta.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
@@ -289,32 +408,45 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
                     }
                     streams.isEmpty() -> Text(error ?: "No direct-playable stream found.")
                     else -> LazyColumn {
-                        items(streams, key = { it.url }) { stream ->
-                            TextButton(
-                                onClick = {
-                                    val ua = stream.headers.entries
-                                        .firstOrNull { it.key.equals("User-Agent", true) }?.value
-                                    val ref = stream.headers.entries
-                                        .firstOrNull {
-                                            it.key.equals("Referer", true) || it.key.equals("Referrer", true)
-                                        }?.value
-                                    pendingMeta = null
-                                    onPlay(
-                                        Channel(
-                                            name = meta.name,
-                                            url = stream.url,
-                                            logo = meta.poster,
-                                            category = meta.type,
-                                            tvgId = null,
-                                            userAgent = ua,
-                                            referrer = ref,
-                                            headers = stream.headers,
-                                        ),
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(stream.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        items(streams, key = { it.stream.url }) { entry ->
+                            val stream = entry.stream
+                            if (stream.isDrm) {
+                                Text(
+                                    "🔒 ${stream.label} — DRM protected",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                )
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        val ua = stream.headers.entries
+                                            .firstOrNull { it.key.equals("User-Agent", true) }?.value
+                                        val ref = stream.headers.entries
+                                            .firstOrNull {
+                                                it.key.equals("Referer", true) ||
+                                                    it.key.equals("Referrer", true)
+                                            }?.value
+                                        pendingMeta = null
+                                        onPlay(
+                                            Channel(
+                                                name = meta.name,
+                                                url = stream.url,
+                                                logo = meta.poster,
+                                                category = meta.type,
+                                                tvgId = null,
+                                                userAgent = ua,
+                                                referrer = ref,
+                                                headers = stream.headers,
+                                            ),
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stream.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
@@ -326,3 +458,7 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
         )
     }
 }
+
+/** The name of the add-on behind [url], or the URL itself when it is not connected. */
+private fun connectionLabel(url: String, connections: List<AddonConnection>): String =
+    connections.firstOrNull { it.addon.baseUrl == url }?.name ?: url

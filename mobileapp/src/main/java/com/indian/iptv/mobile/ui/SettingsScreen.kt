@@ -1,23 +1,34 @@
 package com.indian.iptv.mobile.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -25,14 +36,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.indian.iptv.mobile.data.Settings
+import kotlin.math.roundToInt
 
 /**
- * Playlist settings: one M3U URL per line (they are all fetched and merged),
- * plus save / reset actions. Standard touch text field — tap opens the
- * keyboard, Enter adds another line.
+ * Playlist and appearance settings.
+ *
+ * The playlist section is a standard touch text field — tap opens the keyboard,
+ * Enter adds another line. The appearance section changes the app's colours
+ * live: the accent and the light/dark mode are applied the moment they are
+ * picked, and persisted straight away.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +81,18 @@ fun SettingsScreen(
                 .padding(padding)
                 .padding(16.dp),
         ) {
+            Text("Appearance", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            Text("Theme", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeModeChip("System", Settings.THEME_SYSTEM, settings)
+                ThemeModeChip("Light", Settings.THEME_LIGHT, settings)
+                ThemeModeChip("Dark", Settings.THEME_DARK, settings)
+            }
+            Spacer(Modifier.height(16.dp))
+            AccentPicker(settings)
+            Spacer(Modifier.height(24.dp))
             Text("Playlist URLs (M3U, one per line)", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
@@ -132,4 +162,87 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+/** One chip of the System / Light / Dark row. */
+@Composable
+private fun ThemeModeChip(label: String, mode: Int, settings: Settings) {
+    FilterChip(
+        selected = MobileTheme.mode == mode,
+        onClick = {
+            settings.themeMode = mode
+            MobileTheme.setMode(mode)
+        },
+        label = { Text(label) },
+    )
+}
+
+/**
+ * The accent picker: the eight Stremio presets plus a free hue slider.
+ *
+ * Both write straight through to the settings store and the live theme, so a
+ * tap repaints the app immediately.
+ */
+@Composable
+private fun AccentPicker(settings: Settings) {
+    val accent = MobileTheme.accent
+    val hsv = remember(accent) { colorToHsv(accent) }
+    var hue by remember(accent) { mutableStateOf(hsv[0]) }
+
+    Text("Accent colour", style = MaterialTheme.typography.bodyMedium)
+    Spacer(Modifier.height(8.dp))
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        StremioColors.Presets.forEach { preset ->
+            val selected = preset.toArgb() == accent.toArgb()
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(preset, CircleShape)
+                    .border(
+                        width = if (selected) 3.dp else 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        shape = CircleShape,
+                    )
+                    .clickable {
+                        settings.themeAccent = preset.toArgb()
+                        MobileTheme.setAccent(preset.toArgb())
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Slider(
+        value = hue,
+        onValueChange = { next ->
+            hue = next
+            // Keep the current saturation and brightness, move only the hue.
+            val picked = hsvToColor(next, hsv[1], hsv[2])
+            settings.themeAccent = picked.toArgb()
+            MobileTheme.setAccent(picked.toArgb())
+        },
+        valueRange = 0f..360f,
+    )
+    Text(
+        "#%06X".format(accent.toArgb() and 0xFFFFFF),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

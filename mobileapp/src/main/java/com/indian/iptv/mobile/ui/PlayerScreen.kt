@@ -384,7 +384,7 @@ fun PlayerScreen(
         if (buffering && errorMessage == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
-                color = Color(0xFFEF6C00),
+                color = MaterialTheme.colorScheme.primary,
             )
         }
 

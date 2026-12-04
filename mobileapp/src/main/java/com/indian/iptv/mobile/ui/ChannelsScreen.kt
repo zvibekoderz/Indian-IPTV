@@ -246,7 +246,7 @@ private fun ChannelRow(
             modifier = Modifier
                 .size(width = 72.dp, height = 44.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF2A2A31)),
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             if (channel.logo != null) {
@@ -259,7 +259,7 @@ private fun ChannelRow(
             } else {
                 Text(
                     channel.name.take(1).uppercase(),
-                    color = Color(0xFFB3B3BC),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -284,7 +284,7 @@ private fun ChannelRow(
                 Text(
                     "Now: $now",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFEF6C00),
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -295,7 +295,11 @@ private fun ChannelRow(
             Icon(
                 imageVector = Icons.Filled.Star,
                 contentDescription = if (isFavourite) "Remove from favourites" else "Add to favourites",
-                tint = if (isFavourite) Color(0xFFFFC107) else Color(0xFF6F6F78),
+                tint = if (isFavourite) {
+                    Color(0xFFFFC107)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
     }
@@ -308,14 +312,14 @@ private fun RecentCard(channel: Channel, onOpen: (Channel) -> Unit) {
         modifier = Modifier
             .width(120.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF1C1C22))
+            .background(MaterialTheme.colorScheme.surface)
             .clickable { onOpen(channel) },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(68.dp)
-                .background(Color(0xFF2A2A31)),
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             if (channel.logo != null) {
@@ -326,7 +330,10 @@ private fun RecentCard(channel: Channel, onOpen: (Channel) -> Unit) {
                     contentScale = ContentScale.Fit,
                 )
             } else {
-                Text(channel.name.take(1).uppercase(), color = Color(0xFFB3B3BC))
+                Text(
+                    channel.name.take(1).uppercase(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         Text(

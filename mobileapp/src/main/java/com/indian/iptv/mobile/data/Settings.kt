@@ -84,9 +84,46 @@ class Settings(context: Context) {
 
     /** Base URL of a Stremio-compatible add-on (e.g. CNCVerse Bridge). Blank = off. */
     var addonUrl: String
-        get() = prefs.getString(KEY_ADDON_URL, "").orEmpty()
+        get() = addonUrls.firstOrNull().orEmpty()
         set(value) {
-            prefs.edit().putString(KEY_ADDON_URL, value.trim()).apply()
+            addonUrls = listOf(value)
+        }
+
+    /**
+     * Every configured Stremio-compatible add-on, one URL per entry.
+     *
+     * Several add-ons can be connected at once: their catalogues are merged into
+     * one browsable list and a title that one add-on cannot resolve is looked up
+     * in the others. Newest first in the UI, so the most recently added add-on
+     * is the one that is tried first.
+     */
+    var addonUrls: List<String>
+        get() {
+            val stored = prefs.getString(KEY_ADDON_URLS, null)
+            if (stored != null) {
+                return stored.lines().map { it.trim() }.filter { it.isNotBlank() }
+            }
+            // One-time migration: the single add-on URL used to live in its own key.
+            val legacy = prefs.getString(KEY_ADDON_URL, "").orEmpty().trim()
+            return if (legacy.isEmpty()) emptyList() else listOf(legacy)
+        }
+        set(value) {
+            val cleaned = value.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            prefs.edit().putString(KEY_ADDON_URLS, cleaned.joinToString("\n")).apply()
+        }
+
+    /** Theme mode: [THEME_SYSTEM], [THEME_LIGHT] or [THEME_DARK]. */
+    var themeMode: Int
+        get() = prefs.getInt(KEY_THEME_MODE, THEME_SYSTEM).coerceIn(THEME_SYSTEM, THEME_DARK)
+        set(value) {
+            prefs.edit().putInt(KEY_THEME_MODE, value.coerceIn(THEME_SYSTEM, THEME_DARK)).apply()
+        }
+
+    /** Accent colour of the app, as an ARGB int. Defaults to Stremio's brand purple. */
+    var themeAccent: Int
+        get() = prefs.getInt(KEY_THEME_ACCENT, DEFAULT_THEME_ACCENT)
+        set(value) {
+            prefs.edit().putInt(KEY_THEME_ACCENT, value).apply()
         }
 
     fun resetUrls() {
@@ -101,6 +138,17 @@ class Settings(context: Context) {
         const val DEFAULT_URL = "https://iptv-org.github.io/iptv/countries/in.m3u"
         const val DEFAULT_EPG_URL =
             "https://avkb.short.gy/epg.xml.gz,https://avkb.short.gy/jioepg.xml.gz,https://avkb.short.gy/tsepg.xml.gz"
+
+        /** Follow the phone's light/dark setting. */
+        const val THEME_SYSTEM = 0
+        /** Always light. */
+        const val THEME_LIGHT = 1
+        /** Always dark. */
+        const val THEME_DARK = 2
+
+        /** Stremio's brand purple — the default accent colour of the app. */
+        const val DEFAULT_THEME_ACCENT: Int = 0xFF685CEE.toInt()
+
         private const val KEY_URLS = "m3u_urls"
         private const val KEY_FAVOURITES = "favourite_urls"
         private const val KEY_BRIDGE_FAVOURITES = "bridge_favourites"
@@ -109,5 +157,8 @@ class Settings(context: Context) {
         private const val KEY_SCALE_RESET = "scale_mode_reset_v2"
         private const val KEY_EPG_URL = "epg_url"
         private const val KEY_ADDON_URL = "stremio_addon_url"
+        private const val KEY_ADDON_URLS = "stremio_addon_urls"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_THEME_ACCENT = "theme_accent"
     }
 }

@@ -34,6 +34,7 @@ import com.indian.iptv.mobile.ui.AddonsScreen
 import com.indian.iptv.mobile.ui.BridgeTvScreen
 import com.indian.iptv.mobile.ui.ChannelsScreen
 import com.indian.iptv.mobile.ui.IptvTheme
+import com.indian.iptv.mobile.ui.MobileTheme
 import com.indian.iptv.mobile.ui.PlayerScreen
 import com.indian.iptv.mobile.ui.SettingsScreen
 import kotlinx.coroutines.launch
@@ -51,8 +52,13 @@ class MainActivity : ComponentActivity() {
         // screen — no title bar, no inset band. The player additionally
         // hides the system bars entirely while visible.
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // The settings store has to exist before the first frame: the saved
+        // accent colour and light/dark mode are applied up front, so the app
+        // never flashes in the default theme on start-up.
+        val settings = Settings(applicationContext)
+        MobileTheme.applyStored(settings)
         setContent {
-            IptvTheme { AppRoot() }
+            IptvTheme { AppRoot(settings) }
         }
     }
 }
@@ -73,11 +79,10 @@ private sealed interface Screen {
 private data class PlayerTarget(val channel: Channel)
 
 @Composable
-private fun AppRoot() {
+private fun AppRoot(settings: Settings) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val settings = remember { Settings(context) }
     val fetcher = remember { PlaylistFetcher(context) }
     val recent = remember { RecentlyWatched(context) }
 
@@ -195,7 +200,7 @@ private fun AppRoot() {
                     selected = screen == Screen.BridgeTv || screen == Screen.Addons,
                     onClick = { screen = Screen.BridgeTv },
                     icon = { Icon(Icons.Filled.PlayArrow, contentDescription = null) },
-                    label = { Text("Bridge TV") },
+                    label = { Text("Add-ons") },
                 )
                 NavigationBarItem(
                     selected = screen == Screen.Settings,

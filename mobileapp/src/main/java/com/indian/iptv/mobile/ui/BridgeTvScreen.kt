@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -38,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,10 +52,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.indian.iptv.mobile.data.AddonConnection
 import com.indian.iptv.mobile.data.BridgeTvCache
+import com.indian.iptv.mobile.data.CatalogEntry
 import com.indian.iptv.mobile.data.Channel
 import com.indian.iptv.mobile.data.Settings
 import com.indian.iptv.mobile.data.StremioAddon
+import com.indian.iptv.mobile.data.StremioAddons
 import com.indian.iptv.mobile.data.StreamProbe
 import com.indian.iptv.mobile.data.WorkingChannel
 import kotlinx.coroutines.Dispatchers
@@ -81,16 +86,18 @@ fun BridgeTvScreen(
     onOpenCatalogs: () -> Unit,
     onPlay: (Channel) -> Unit,
 ) {
-    var input by remember { mutableStateOf(settings.addonUrl) }
-    var activeUrl by remember { mutableStateOf(settings.addonUrl) }
-    var addon by remember { mutableStateOf<StremioAddon?>(null) }
-    var manifest by remember { mutableStateOf<StremioAddon.Manifest?>(null) }
+    var urls by remember { mutableStateOf(settings.addonUrls) }
+    var input by remember { mutableStateOf("") }
+    // Bumped by the Connect button to force a fresh round of manifest reads.
+    var connectKey by remember { mutableIntStateOf(0) }
+    var connections by remember { mutableStateOf<List<AddonConnection>>(emptyList()) }
+    var catalogEntries by remember { mutableStateOf<List<CatalogEntry>>(emptyList()) }
     var addonError by remember { mutableStateOf<String?>(null) }
     var connecting by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
-    var selectedCatalogId by rememberSaveable { mutableStateOf("") }
+    var selectedCatalogKey by rememberSaveable { mutableStateOf("") }
     // Cached working rows appear first; the rest are appended in small catalogue
     // batches so a busy Bridge cannot hide the whole list.
     var entries by remember { mutableStateOf<List<ChannelEntry>>(emptyList()) }
@@ -142,10 +149,19 @@ fun BridgeTvScreen(
         )
     }
 
-    val tvCatalogs = manifest?.catalogs?.filter { it.type.equals("tv", ignoreCase = true) }.orEmpty()
-    val catalogsKey = tvCatalogs.joinToString { "${it.type}/${it.id}" }
-    val cacheKey = BridgeTvCache.key(activeUrl, selectedCatalogId, query)
-    val poolKey = "$activeUrl|$catalogsKey|$selectedCatalogId|${query.trim().lowercase()}|$refreshKey"
+    val tvCatalogs = catalogEntries.filter { it.catalog.type.equals("tv", ignoreCase = true) }
+    val catalogsKey = tvCatalogs.joinToString { it.key }
+    // Several add-ons can be connected: the cache key has to cover all of them.
+    val urlsKey = urls.joinToString { it }
+    val cacheKey = BridgeTvCache.key(urlsKey, selectedCatalogKey, query)
+    val poolKey = "$urlsKey|$catalogsKey|$selectedCatalogKey|${query.trim().lowercase()}|$refreshKey"
+    // With more than one add-on connected the catalogue name alone is ambiguous,
+    // so the add-on it came from is shown next to it.
+    val multiAddon = connections.size > 1
+
+    @Suppress("FunctionName")
+    fun displayName(entry: CatalogEntry): String =
+        if (multiAddon) "${entry.catalog.name} · ${entry.addonName}" else entry.catalog.name
 
     // Udaya/Kannada rows are found by the full catalogue loader below and jump the
     // probe queue (see `sortedByDescending { it.isAutoFavourite() }`), so they are
@@ -154,43 +170,48 @@ fun BridgeTvScreen(
     // Bridge's single-threaded server degrades badly and starts returning empty
     // catalogues after a few hundred search requests.
 
-    LaunchedEffect(activeUrl) {
-        val instance = StremioAddon.create(activeUrl)
-        if (instance == null) {
-            addon = null
-            manifest = null
+    // Connect every configured add-on. One unreachable add-on must not stop the
+    // others, so the failures are reported per add-on instead of thrown.
+    LaunchedEffect(urls, connectKey) {
+        val addons = StremioAddons(urls)
+        if (addons.isEmpty) {
+            connections = emptyList()
+            catalogEntries = emptyList()
             addonError = "Enter a valid http(s) add-on URL"
             return@LaunchedEffect
         }
         connecting = true
         addonError = null
-        runCatching { instance.manifest() }
-            .onSuccess { loaded ->
-                addon = instance
-                manifest = loaded
-                selectedCatalogId = ""
-            }
-            .onFailure { addon = null; manifest = null; addonError = it.message ?: "Couldn't reach the add-on" }
+        val connected = addons.connect()
+        connections = connected
+        catalogEntries = addons.catalogs(connected)
+            .filter { it.catalog.type.equals("tv", ignoreCase = true) }
+        selectedCatalogKey = ""
         connecting = false
+        if (connected.none { it.isReady }) {
+            addonError = connected.firstNotNullOfOrNull { it.error } ?: "Couldn't reach any add-on"
+        }
     }
 
     // Bridge can be briefly unreachable or publish an empty manifest while its
     // plugins load. Retry quietly until TV catalogues appear instead of stranding
-    // the screen with a timeout error. Handles both a failed connect (addon == null)
-    // and a healthy server that has not finished loading its plugins yet.
-    LaunchedEffect(addon, activeUrl, tvCatalogs.isEmpty(), addonError) {
-        if (addon != null && tvCatalogs.isNotEmpty()) return@LaunchedEffect
+    // the screen with a timeout error. Handles both a failed connect and a healthy
+    // server that has not finished loading its plugins yet.
+    LaunchedEffect(urls, connectKey, tvCatalogs.isEmpty(), addonError) {
+        if (tvCatalogs.isNotEmpty()) return@LaunchedEffect
         while (isActive) {
             delay(MANIFEST_RETRY_MS)
-            val instance = StremioAddon.create(activeUrl) ?: continue
-            val loaded = runCatching { instance.manifest() }.getOrNull() ?: continue
-            val tvCount = loaded.catalogs.count { it.type.equals("tv", true) }
-            if (tvCount > 0) {
-                addon = instance
-                manifest = loaded
+            val addons = StremioAddons(urls)
+            if (addons.isEmpty) continue
+            val connected = addons.connect()
+            val recovered = addons.catalogs(connected)
+                .filter { it.catalog.type.equals("tv", ignoreCase = true) }
+            if (recovered.isNotEmpty()) {
+                connections = connected
+                catalogEntries = recovered
                 addonError = null
                 connecting = false
-                Log.i("BridgeTv", "Manifest recovered with $tvCount TV catalogues")
+                Log.i("BridgeTv", "Manifest recovered with ${recovered.size} TV catalogues")
                 break
             }
         }
@@ -199,8 +220,8 @@ fun BridgeTvScreen(
     // Phase 1: cached working rows are shown immediately, then catalogue rows are
     // appended in small batches. Bridge never has to answer 150+ full catalogue
     // requests at once, and a stall in one batch cannot hide the rows already loaded.
-    LaunchedEffect(addon, catalogsKey, selectedCatalogId, query, refreshKey) {
-        val client = addon ?: run {
+    LaunchedEffect(urls, connectKey, catalogsKey, selectedCatalogKey, query, refreshKey) {
+        if (tvCatalogs.isEmpty()) {
             entries = emptyList()
             cataloguesReady = false
             fetching = false
@@ -217,15 +238,25 @@ fun BridgeTvScreen(
         val cachedChannels = withContext(Dispatchers.IO) {
             BridgeTvCache.results(cacheKey).orEmpty()
         }
-        val cachedEntries = cachedChannels.map {
-            ChannelEntry(it.meta, it.catalogName, ProbeState.WORKING, it.stream)
+        val cachedEntries = cachedChannels.map { cached ->
+            ChannelEntry(
+                cached.meta,
+                cached.catalogName,
+                ProbeState.WORKING,
+                cached.stream,
+                // The add-on that published it, so a cached row can still be
+                // re-resolved when its signed link expires.
+                connections.firstOrNull { it.addon.baseUrl == cached.addonBaseUrl }?.addon,
+            )
         }
         synchronized(entriesLock) {
             entries = sortForDisplay(cachedEntries, bridgeFavourites)
         }
         checkedCount = entries.count { it.state == ProbeState.WORKING }
 
-        val catalogs = tvCatalogs.filter { selectedCatalogId.isEmpty() || it.id == selectedCatalogId }
+        val catalogs = tvCatalogs.filter {
+            selectedCatalogKey.isEmpty() || it.key == selectedCatalogKey
+        }
         totalCatalogCount = catalogs.size
         if (catalogs.isEmpty()) {
             fetching = false
@@ -246,8 +277,8 @@ fun BridgeTvScreen(
         // the end of the manifest, so it must not be left until last.
         val ordered = catalogs.withIndex()
             .sortedWith(
-                compareByDescending<IndexedValue<StremioAddon.Catalog>> { (_, catalog) ->
-                    val name = catalog.name.lowercase()
+                compareByDescending<IndexedValue<CatalogEntry>> { (_, catalog) ->
+                    val name = catalog.catalog.name.lowercase()
                     when {
                         AUTO_FAVOURITE_TERMS.any { it in name } -> 2
                         PRIORITY_CATALOG_TERMS.any { it in name } -> 1
@@ -268,21 +299,28 @@ fun BridgeTvScreen(
             if (batchIndex > 0) delay(CATALOG_BATCH_PAUSE_MS)
             val perCatalog = coroutineScope {
                 val fetchPermits = Semaphore(CATALOG_FETCH_CONCURRENCY)
-                batch.map { catalog ->
+                batch.map { entry ->
                     async(Dispatchers.IO) {
                         val metas = fetchPermits.withPermit {
                             runCatching {
-                                client.catalog(catalog.type, catalog.id, term.ifEmpty { null })
+                                entry.addon.catalog(
+                                    entry.catalog.type,
+                                    entry.catalog.id,
+                                    term.ifEmpty { null },
+                                )
                             }.getOrDefault(emptyList())
                         }
-                        catalog.name to metas
+                        entry to metas
                     }
                 }.awaitAll()
             }
             val unique = interleaveCatalogRows(perCatalog.filter { it.second.isNotEmpty() })
-                .distinctBy { (meta, name) -> "$name|${meta.type}|${meta.id}" }
+                .distinctBy { (meta, entry) ->
+                    "${displayName(entry)}|${meta.type}|${meta.id}"
+                }
             if (unique.isNotEmpty()) anySuccess = true
-            val incoming = unique.mapNotNull { (meta, catalogName) ->
+            val incoming = unique.mapNotNull { (meta, entry) ->
+                val catalogName = displayName(entry)
                 val id = "$catalogName|${meta.type}|${meta.id}"
                 if (id in deadEntryIds) return@mapNotNull null
                 val cached = cachedById[id]
@@ -291,6 +329,7 @@ fun BridgeTvScreen(
                     catalogName = catalogName,
                     state = if (cached != null) ProbeState.WORKING else ProbeState.PENDING,
                     stream = cached?.stream,
+                    addon = entry.addon,
                 )
             }
             val visibleNow = synchronized(entriesLock) {
@@ -326,9 +365,8 @@ fun BridgeTvScreen(
 
     // Phase 2: keep probing as batches arrive. Udaya/Kannada matches jump the queue
     // so they are stream-checked and starred without waiting for every other channel.
-    LaunchedEffect(addon, poolKey, cataloguesReady, loadingMore) {
+    LaunchedEffect(urls, connectKey, poolKey, cataloguesReady, loadingMore) {
         if (!cataloguesReady) return@LaunchedEffect
-        val client = addon ?: return@LaunchedEffect
         while (isActive) {
             val pending = synchronized(entriesLock) {
                 // Only Udaya/Kannada rows are probed while catalogues are still
@@ -362,12 +400,19 @@ fun BridgeTvScreen(
                             // never treat that as a dead channel. Leave it PENDING so a
                             // later sweep retries it; only a successful response with
                             // no playable direct stream proves a channel is dead.
-                            val streamsResult = runCatching { client.streams(entry.meta.type, entry.meta.id) }
+                            val owner = entry.addon
+                            val streamsResult = if (owner == null) {
+                                Result.failure(IllegalStateException("No add-on"))
+                            } else {
+                                runCatching { owner.streams(entry.meta.type, entry.meta.id) }
+                            }
                             if (streamsResult.isFailure) return@withPermit
                             val playable = streamsResult.getOrThrow().firstOrNull { stream ->
-                                BridgeTvCache.probe(stream.url)
-                                    ?: StreamProbe.isPlayable(stream.url, stream.headers)
-                                        .also { BridgeTvCache.putProbe(stream.url, it) }
+                                !stream.isDrm && (
+                                    BridgeTvCache.probe(stream.url)
+                                        ?: StreamProbe.isPlayable(stream.url, stream.headers)
+                                            .also { BridgeTvCache.putProbe(stream.url, it) }
+                                    )
                             }
                             withContext(Dispatchers.Main.immediate) {
                                 synchronized(entriesLock) {
@@ -395,7 +440,12 @@ fun BridgeTvScreen(
                             }
                             if (playable != null) {
                                 synchronized(entriesLock) {
-                                    working += WorkingChannel(entry.meta, playable, entry.catalogName)
+                                    working += WorkingChannel(
+                                        entry.meta,
+                                        playable,
+                                        entry.catalogName,
+                                        entry.addon?.baseUrl,
+                                    )
                                     if (++persistedSince >= PROBE_PERSIST_EVERY) {
                                         BridgeTvCache.putResults(cacheKey, working.distinctBy { it.id })
                                         persistedSince = 0
@@ -455,17 +505,23 @@ fun BridgeTvScreen(
             return
         }
         scope.launch {
-            val client = addon ?: return@launch
             resolvingId = entry.id
             val resolved = withContext(Dispatchers.IO) {
-                runCatching { client.streams(entry.meta.type, entry.meta.id) }
-                    .getOrDefault(emptyList())
-                    .let { streams ->
-                        streams.firstOrNull { s ->
-                            BridgeTvCache.probe(s.url) ?: StreamProbe.isPlayable(s.url, s.headers)
-                                .also { BridgeTvCache.putProbe(s.url, it) }
-                        } ?: streams.firstOrNull { it.url.startsWith("http", true) }
+                // The add-on that published the channel is asked first; the other
+                // connected add-ons are the fallback when it has nothing to offer.
+                val found = StremioAddons(urls).streams(
+                    entry.meta.type,
+                    entry.meta.id,
+                    entry.addon,
+                )
+                found.asSequence()
+                    .map { it.stream }
+                    .filter { !it.isDrm }
+                    .firstOrNull { s ->
+                        BridgeTvCache.probe(s.url) ?: StreamProbe.isPlayable(s.url, s.headers)
+                            .also { BridgeTvCache.putProbe(s.url, it) }
                     }
+                    ?: found.firstOrNull { !it.stream.isDrm }?.stream
             }
             resolvingId = null
             if (resolved == null) {
@@ -491,7 +547,7 @@ fun BridgeTvScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Bridge TV") },
+                title = { Text("Live TV from add-ons") },
                 actions = {
                     IconButton(
                         onClick = {
@@ -507,7 +563,7 @@ fun BridgeTvScreen(
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh channels")
                     }
                     IconButton(onClick = onOpenCatalogs) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Movie catalogues")
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Film and series catalogues")
                     }
                 },
             )
@@ -518,25 +574,52 @@ fun BridgeTvScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier
+            Row(
+                Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                singleLine = true,
-                label = { Text("Add-on URL (manifest.json or host)") },
-                placeholder = { Text("https://bridge.yourdomain.com/manifest.json") },
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    label = { Text("Add another add-on URL") },
+                    placeholder = { Text("https://bridge.yourdomain.com/manifest.json") },
+                )
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = {
+                        val trimmed = input.trim()
+                        if (trimmed.isEmpty()) return@IconButton
+                        val next = (urls + trimmed).distinct()
+                        urls = next
+                        settings.addonUrls = next
+                        input = ""
+                    },
+                    enabled = input.isNotBlank(),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add add-on")
+                }
+            }
             Button(
-                onClick = {
-                    settings.addonUrl = input
-                    activeUrl = input
-                },
+                onClick = { connectKey++ },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp),
+                enabled = urls.isNotEmpty(),
             ) { Text("Connect") }
+            if (urls.isNotEmpty()) {
+                Text(
+                    urls.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
+            }
 
             addonError?.let {
                 Text(
@@ -583,22 +666,22 @@ fun BridgeTvScreen(
                     }
                     item {
                         FilterChip(
-                            selected = !showFavouritesOnly && selectedCatalogId.isEmpty(),
+                            selected = !showFavouritesOnly && selectedCatalogKey.isEmpty(),
                             onClick = {
                                 showFavouritesOnly = false
-                                selectedCatalogId = ""
+                                selectedCatalogKey = ""
                             },
                             label = { Text("All TV") },
                         )
                     }
-                    items(tvCatalogs, key = { it.id }) { catalog ->
+                    items(tvCatalogs, key = { it.key }) { entry ->
                         FilterChip(
-                            selected = selectedCatalogId == catalog.id,
+                            selected = selectedCatalogKey == entry.key,
                             onClick = {
-                                selectedCatalogId = catalog.id
+                                selectedCatalogKey = entry.key
                                 showFavouritesOnly = false
                             },
-                            label = { Text(catalog.name) },
+                            label = { Text(displayName(entry)) },
                         )
                     }
                 }
@@ -711,7 +794,7 @@ fun BridgeTvScreen(
                     }
                 }
 
-                if (cataloguesReady && !loadingMore && manifest != null && visibleResults.isEmpty()) {
+                if (cataloguesReady && !loadingMore && connections.isNotEmpty() && visibleResults.isEmpty()) {
                     item {
                         Box(
                             Modifier
@@ -736,10 +819,10 @@ fun BridgeTvScreen(
                     }
                 }
 
-                if (manifest == null && addonError == null && !connecting) {
+                if (connections.isEmpty() && addonError == null && !connecting) {
                     item {
                         Text(
-                            "Enter the add-on URL above and tap Connect to browse live channels.",
+                            "Enter an add-on URL above and tap Connect to browse live channels.",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(16.dp),
                         )
@@ -756,6 +839,8 @@ private data class ChannelEntry(
     val catalogName: String,
     val state: ProbeState,
     val stream: StremioAddon.Stream? = null,
+    /** The add-on that published this channel — used to resolve its streams. */
+    val addon: StremioAddon? = null,
 ) {
     val id: String get() = "$catalogName|${meta.type}|${meta.id}"
 }
@@ -798,13 +883,13 @@ private fun sortForDisplay(items: List<ChannelEntry>, favourites: Set<String>): 
 
 /** Round-robin within a batch so one huge catalogue can't bury the others. */
 private fun interleaveCatalogRows(
-    perCatalog: List<Pair<String, List<StremioAddon.Meta>>>,
-): List<Pair<StremioAddon.Meta, String>> {
-    val rows = mutableListOf<Pair<StremioAddon.Meta, String>>()
+    perCatalog: List<Pair<CatalogEntry, List<StremioAddon.Meta>>>,
+): List<Pair<StremioAddon.Meta, CatalogEntry>> {
+    val rows = mutableListOf<Pair<StremioAddon.Meta, CatalogEntry>>()
     val longest = perCatalog.maxOfOrNull { it.second.size } ?: 0
     for (index in 0 until longest) {
-        perCatalog.forEach { (name, metas) ->
-            if (index < metas.size) rows += metas[index] to name
+        perCatalog.forEach { (entry, metas) ->
+            if (index < metas.size) rows += metas[index] to entry
         }
     }
     return rows

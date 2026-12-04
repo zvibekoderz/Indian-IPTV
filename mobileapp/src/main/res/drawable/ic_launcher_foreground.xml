@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Adaptive-icon foreground: a screen with a play triangle — "IPTV on your phone".
+    Everything sits inside the 66dp safe zone of the 108dp canvas, so no launcher
+    mask can clip it.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- The screen. -->
+    <path
+        android:pathData="M39,36 h30 a9,9 0 0 1 9,9 v18 a9,9 0 0 1 -9,9 h-30 a9,9 0 0 1 -9,-9 v-18 a9,9 0 0 1 9,-9 z"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- The play triangle, cut out of the screen in the brand purple. -->
+    <path
+        android:pathData="M48,46 L48,62 L62,54 Z"
+        android:fillColor="#FF3A2585" />
+
+    <!-- A single antenna stroke so the mark reads as a TV as well as a phone. -->
+    <path
+        android:pathData="M42,35 L35,26 M66,35 L73,26"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+</vector>
