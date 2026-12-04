@@ -148,6 +148,9 @@ class PlayerActivity : ComponentActivity() {
      */
     private var autoRetryCount = 0
 
+    /** The in-flight add-on resolution, so a second pick replaces the first. */
+    private var addonResolveJob: Job? = null
+
     /**
      * How often a failed add-on stream may trigger a fresh lookup at the add-on.
      *
@@ -790,7 +793,14 @@ class PlayerActivity : ComponentActivity() {
 
     private fun playChannel(index: Int, resumeMs: Long = 0L) {
         val channel = channels.getOrNull(index) ?: return
-        val url = channel.streamUrl ?: return
+        val url = channel.streamUrl
+        if (url == null) {
+            // An add-on favourite whose stream has not been resolved yet. The player
+            // cannot start it as it is, so the add-on is asked for a working link
+            // first — the same thing the home rail does when the channel is picked.
+            resolveAndPlayAddonChannel(channel, index)
+            return
+        }
         saveCurrentProgress()
         playingChannel?.let { if (it.id != channel.id && !Catchup.isCatchupId(it.id)) previousChannel = it }
         playingChannel = channel
@@ -1154,6 +1164,11 @@ class PlayerActivity : ComponentActivity() {
             loadLiveIndex()
             return
         }
+        // The favourites can be changed from the home screen while the player is in
+        // the background, so the group is re-read before the list is shown. Without
+        // this the player's favourites kept the order and the entries of the moment
+        // the player was opened.
+        refreshFavoritesGroup()
         val current = channels.getOrNull(currentIndex)
         // Prefer the group that actually CONTAINS the playing channel: a favourite lives in
         // both the favourites group and its category group, and matching the category title
@@ -1175,6 +1190,31 @@ class PlayerActivity : ComponentActivity() {
         bannerChannel = null
         channelListVisible = true
         refreshChannelListNow()
+    }
+
+    /**
+     * Re-reads the favourites group so it matches the home rail again.
+     *
+     * The heavy category groups are left alone — only the favourites are cheap
+     * enough to refresh every time the channel list is opened.
+     */
+    private fun refreshFavoritesGroup() {
+        val label = getString(R.string.channel_list_favorites)
+        lifecycleScope.launch {
+            val favorites = withContext(Dispatchers.IO) {
+                com.indian.iptv.data.live.LiveChannelIndex.loadFavorites(
+                    dao = dao,
+                    profileId = IptvApp.get().activeProfileId.value,
+                    hideAdult = IptvApp.get().kidsMode.value,
+                )
+            }
+            val rest = channelGroups.filter { it.title != label }
+            channelGroups = if (favorites.isEmpty()) {
+                rest
+            } else {
+                listOf(ChannelGroup(label, favorites)) + rest
+            }
+        }
     }
 
     private fun selectChannelGroup(index: Int) {
@@ -1207,6 +1247,57 @@ class PlayerActivity : ComponentActivity() {
             currentIndex = -1
         }
         playChannel(index)
+    }
+
+    /**
+     * Resolves the stream of an add-on channel that has no URL yet and plays it.
+     *
+     * Add-on titles are imported as metadata first; their stream URL is only known
+     * once the add-on has answered. A favourite picked from the player's channel
+     * list is therefore often still unresolved — asking the add-on here keeps the
+     * list and the rail in sync and makes every entry in it usable.
+     */
+    private fun resolveAndPlayAddonChannel(channel: Channel, index: Int) {
+        if (!channel.id.startsWith("addon:")) return
+        addonResolveJob?.cancel()
+        addonResolveJob = lifecycleScope.launch {
+            val app = IptvApp.get()
+            val addonUrls = app.settings.addonUrls.first()
+            val resolved = withContext(Dispatchers.IO) {
+                app.addonStreamResolver.resolveForChannel(
+                    channelId = channel.id,
+                    name = channel.name,
+                    addonUrls = addonUrls,
+                )
+            }
+            if (resolved == null) {
+                showToast(getString(R.string.player_no_stream_for, channel.name))
+                return@launch
+            }
+            // Remember the link, so the next visit starts straight away.
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    dao.updateStream(
+                        channel.id,
+                        resolved.url,
+                        resolved.userAgent,
+                        resolved.referrer,
+                    )
+                }
+            }
+            if (channels.getOrNull(index)?.id != channel.id) return@launch
+            channels = channels.mapIndexed { i, c ->
+                if (i == index) {
+                    c.copy(
+                        streamUrl = resolved.url,
+                        userAgent = resolved.userAgent,
+                        referrer = resolved.referrer,
+                        headers = resolved.headers,
+                    )
+                } else c
+            }
+            playChannel(index)
+        }
     }
 
     /** Show the info banner for `ch` and auto-hide after BANNER_MS. */

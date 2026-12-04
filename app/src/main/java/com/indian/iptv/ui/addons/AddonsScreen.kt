@@ -526,16 +526,13 @@ fun AddonsScreen(
                 // often published by another provider under a slightly different
                 // name ("… Cinema" vs "… Cinema Digital"), and that one usually
                 // still works.
-                val sibling = runCatching {
-                    app.addonStreamResolver.findSiblingSource(
-                        channel.id,
-                        channel.name,
-                        app.settings.addonUrls.first(),
+                best = runCatching {
+                    app.addonStreamResolver.resolveForChannel(
+                        channelId = channel.id,
+                        name = channel.name,
+                        addonUrls = app.settings.addonUrls.first(),
                     )
                 }.getOrNull()
-                if (sibling != null) {
-                    best = sibling.stream
-                }
             }
             if (best == null) {
                 val dead = app.addonStreamResolver.deadUrls()

@@ -62,12 +62,21 @@ class AddonStreamResolver(private val dao: ChannelDao) {
 
         // A failed add-on request is not evidence that a stream is dead: leave the
         // dead-link store untouched and let the caller keep its last-known best.
-        val streams = runCatching { addon.streams(meta.type, meta.id) }
+        val published = runCatching { addon.streams(meta.type, meta.id) }
             .onFailure { Log.w(TAG, "stream request failed for ${meta.id}: ${it.message}") }
             .getOrNull()
             .orEmpty()
-            .filter { it.url !in combinedDead }
-            .toMutableList()
+        val streams = published.filter { it.url !in combinedDead }.toMutableList()
+        if (streams.isEmpty() && published.isNotEmpty()) {
+            // Second chance: every candidate is on the dead list. That list can hold
+            // false entries — a link that failed once because the request headers were
+            // missing, or during a network hiccup — and a title whose only source is
+            // on the list would stay invisible forever. So the dead candidates are
+            // retried before the title is written off; one that answers is taken back
+            // out of the dead-link store.
+            Log.i(TAG, "every candidate of ${meta.id} is on the dead list — retrying them")
+            streams += published
+        }
 
         // The add-on also publishes the playable URL inside its own metadata payload.
         // It bypasses the add-on's streaming proxy, so it is worth trying as an extra
@@ -116,6 +125,11 @@ class AddonStreamResolver(private val dao: ChannelDao) {
                         val result = StreamProbe.probe(candidate.stream.url, candidate.stream.headers)
                         val latency = SystemClock.elapsedRealtime() - started
                         if (result.playable) {
+                            // A link that answers is alive, even if an earlier attempt
+                            // put it on the dead list. Take it back off.
+                            if (candidate.stream.url in combinedDead) {
+                                dao.removeDeadAddonStream(candidate.stream.url)
+                            }
                             candidate to ResolvedStream(
                                 url = candidate.stream.url,
                                 headers = candidate.stream.headers,
@@ -287,12 +301,13 @@ class AddonStreamResolver(private val dao: ChannelDao) {
         if (base.isBlank()) return@withContext null
         val dead = deadUrls()
         val candidates = dao.addonChannelsLike(base, channelId, limit = SIBLING_SCAN_LIMIT)
+            // A sibling whose last known link was rejected is tried later, not
+            // skipped: the dead-link list can hold false entries, and the probe is
+            // the authority on whether a link works.
+            .sortedBy { row -> row.streamUrl != null && row.streamUrl in dead }
         for (row in candidates) {
             if (baseName(row.name) != base) continue
             val ref = parseChannelId(row.id) ?: continue
-            // A sibling whose own last known link was rejected is no help.
-            val stored = row.streamUrl
-            if (stored != null && stored in dead) continue
             val addon = addonUrls.getOrNull(ref.sourceIndex)
                 ?.let { StremioAddon.create(it) }
                 ?: continue
@@ -307,6 +322,33 @@ class AddonStreamResolver(private val dao: ChannelDao) {
             return@withContext SiblingSource(row.id, row.name, stream)
         }
         null
+    }
+
+    /**
+     * The best playable link for [channelId], with a sibling source as the fallback.
+     *
+     * The title's own providers are tried first; when none of them works, another
+     * provider of the same channel is used (see [findSiblingSource]). This is the
+     * one place all three play paths — the home screen, the add-ons tab and the
+     * player — go through, so they all agree on which link a channel plays.
+     */
+    suspend fun resolveForChannel(
+        channelId: String,
+        name: String,
+        addonUrls: List<String>,
+    ): ResolvedStream? = withContext(Dispatchers.IO) {
+        val ref = parseChannelId(channelId) ?: return@withContext null
+        val addon = addonUrls.getOrNull(ref.sourceIndex)
+            ?.let { StremioAddon.create(it) }
+            ?: return@withContext null
+        val meta = StremioAddon.Meta(
+            id = ref.metaId,
+            type = ref.type.lowercase(),
+            name = name.ifBlank { ref.metaId },
+        )
+        val own = resolveSafely(addon, ref.sourceIndex, ref.type, meta)
+        if (own != null) return@withContext own
+        findSiblingSource(channelId, name, addonUrls)?.stream
     }
 
     /** [resolve] without letting a failing add-on request escape. */

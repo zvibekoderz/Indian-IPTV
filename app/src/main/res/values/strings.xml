@@ -145,6 +145,7 @@
     <string name="icon_desc_settings">Settings</string>
 
     <string name="player_no_stream">Stream not available.</string>
+    <string name="player_no_stream_for">No working stream for %1$s.</string>
     <string name="player_error_title">Cannot Play This Stream</string>
     <string name="player_error_retry">Retry</string>
     <string name="player_error_next">Next</string>

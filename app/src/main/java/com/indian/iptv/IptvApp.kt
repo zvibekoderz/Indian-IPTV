@@ -127,6 +127,18 @@ class IptvApp : Application(), ImageLoaderFactory {
             }
         }
 
+        // The same thing once more: the first reset ran before the app had a chance
+        // to retest the links that had failed, so a few false entries survived it.
+        // They are dropped now — every link that is really dead is written back the
+        // moment it fails again.
+        appScope.launch {
+            if (!settings.deadLinksSecondChanceReset.first()) {
+                runCatching { addonStreamResolver.clearDead() }
+                    .onFailure { android.util.Log.w("IptvApp", "Second dead-link reset failed", it) }
+                settings.markDeadLinksSecondChanceReset()
+            }
+        }
+
         // Apply the nightly-refresh schedule on every app start AND reapply whenever the
         // user toggles the switch or changes the hour. Distinct-until-changed means that
         // incidental DataStore emissions don't re-enqueue the worker unnecessarily.

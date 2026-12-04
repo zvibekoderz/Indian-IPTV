@@ -209,28 +209,15 @@ class MainActivity : ComponentActivity() {
             // only one of them is alive — the first entry is not necessarily the one
             // that plays. The resolver probes them all and returns the links that
             // actually answer, so the channel starts on a working URL instead of a
-            // 403 from a dead provider.
-            val candidates = runCatching {
-                app.addonStreamResolver.resolve(
-                    addon, ref.sourceIndex, ref.type, meta, force = false,
+            // 403 from a dead provider. When every provider of the title is dead,
+            // another provider of the same channel is used.
+            best = runCatching {
+                app.addonStreamResolver.resolveForChannel(
+                    channelId = channel.id,
+                    name = channel.name,
+                    addonUrls = urls,
                 )
-            }.getOrDefault(emptyList())
-            best = candidates.firstOrNull { !it.isDrm } ?: candidates.firstOrNull()
-        }
-        if (best == null) {
-            // Every provider of this exact title is dead. The same channel is often
-            // published by another provider under a slightly different name
-            // ("… Cinema" vs "… Cinema Digital"), and that one usually still works.
-            val sibling = runCatching {
-                app.addonStreamResolver.findSiblingSource(channel.id, channel.name, urls)
             }.getOrNull()
-            if (sibling != null) {
-                android.util.Log.i(
-                    TAG,
-                    "playing '${channel.name}' from sibling source '${sibling.name}'",
-                )
-                best = sibling.stream
-            }
         }
         val chosen = best
         android.util.Log.i(TAG, "addon play ${channel.name}: best=${chosen?.url?.take(120)}")

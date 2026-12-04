@@ -174,6 +174,23 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[DEAD_LINKS_HEADERS_RESET] = true }
     }
 
+    /**
+     * Whether the dead-link store still holds entries from *before* the request
+     * headers were forwarded.
+     *
+     * The first reset ran when the header fix landed, but the links that failed
+     * before it are only known to be bad once they have been retried — and the
+     * retest happens while the app is in use. This second flag therefore drops the
+     * leftovers once more, so a link that only ever failed for the sake of a
+     * missing header is not written off for good.
+     */
+    val deadLinksSecondChanceReset: Flow<Boolean> =
+        context.dataStore.data.map { it[DEAD_LINKS_SECOND_CHANCE_RESET] ?: false }
+
+    suspend fun markDeadLinksSecondChanceReset() {
+        context.dataStore.edit { prefs -> prefs[DEAD_LINKS_SECOND_CHANCE_RESET] = true }
+    }
+
     suspend fun setAddonUrls(urls: List<String>) {
         val clean = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         context.dataStore.edit { prefs ->
@@ -503,6 +520,7 @@ class SettingsStore(private val context: Context) {
         val LAST_ADDON_RESOLUTION = stringPreferencesKey("last_addon_resolution")
         val ADDON_URLS_MIGRATED = booleanPreferencesKey("addon_urls_migrated")
         val DEAD_LINKS_HEADERS_RESET = booleanPreferencesKey("dead_links_headers_reset")
+        val DEAD_LINKS_SECOND_CHANCE_RESET = booleanPreferencesKey("dead_links_second_chance_reset")
         val RECENTLY_PLAYED_ENABLED = booleanPreferencesKey("recently_played_enabled")
         val LAST_ADDON_RESOLUTION_AT = longPreferencesKey("last_addon_resolution_at")
         val BRIDGE_FAVOURITES = stringPreferencesKey("bridge_tv_favourites")
