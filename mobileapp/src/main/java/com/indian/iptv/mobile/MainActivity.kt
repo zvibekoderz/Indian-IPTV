@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,6 +28,7 @@ import androidx.core.view.WindowCompat
 import com.indian.iptv.mobile.data.BridgeTvCache
 import com.indian.iptv.mobile.data.Channel
 import com.indian.iptv.mobile.data.Epg
+import com.indian.iptv.mobile.data.JioTvGo
 import com.indian.iptv.mobile.data.PlaylistFetcher
 import com.indian.iptv.mobile.data.RecentlyWatched
 import com.indian.iptv.mobile.data.Settings
@@ -95,6 +97,10 @@ private fun AppRoot(settings: Settings) {
     var favourites by remember { mutableStateOf(settings.favourites) }
     var recentChannels by remember { mutableStateOf(recent.all()) }
     var epg by remember { mutableStateOf<Map<String, Epg.NowNext>>(emptyMap()) }
+    /** Set when a source other than the playlists failed, so the UI can say so. */
+    var sourceNotice by remember { mutableStateOf<String?>(null) }
+    // Bumped when the source settings change, so the guide is re-read as well.
+    var sourceKey by remember { mutableIntStateOf(0) }
 
     fun toggleFavourite(channel: Channel) {
         val next = if (channel.url in favourites) favourites - channel.url else favourites + channel.url
@@ -106,13 +112,29 @@ private fun AppRoot(settings: Settings) {
         scope.launch {
             loading = true
             error = null
+            sourceNotice = null
             val result = fetcher.fetch(settings.m3uUrls, forceRefresh)
-            channels = result.channels.ifEmpty { null }
-            if (result.channels.isEmpty()) {
-                error = if (result.failures.isEmpty()) {
-                    "No channels found in the playlists"
-                } else {
-                    "Couldn't load any playlist: " + result.failures.joinToString("; ")
+            // JioTV-Go is an independent source: its channels are merged into the
+            // same list instead of replacing the playlists. A server that is
+            // offline keeps its cached channels and only costs a notice.
+            val jioBase = JioTvGo.normalize(settings.jioTvGoUrl)
+            val jioChannels = if (jioBase == null) {
+                emptyList()
+            } else {
+                runCatching {
+                    JioTvGo.load(context, jioBase, settings.jioTvGoQuality, forceRefresh)
+                }.onFailure {
+                    sourceNotice = "JioTV-Go: ${it.message ?: "unreachable"}"
+                }.getOrDefault(emptyList())
+            }
+            val merged = (result.channels + jioChannels).distinctBy { it.url }
+            channels = merged.ifEmpty { null }
+            if (merged.isEmpty()) {
+                error = when {
+                    result.failures.isNotEmpty() ->
+                        "Couldn't load any playlist: " + result.failures.joinToString("; ")
+                    sourceNotice != null -> sourceNotice
+                    else -> "No channels found in the playlists"
                 }
             }
             loading = false
@@ -132,9 +154,12 @@ private fun AppRoot(settings: Settings) {
         recentChannels.firstOrNull()?.let { player = PlayerTarget(it) }
     }
 
-    // Load the XMLTV guide(s, cached up to 6h) whenever the setting is changed.
-    LaunchedEffect(settings.epgUrl) {
+    // Load the XMLTV guide(s, cached up to 6h) whenever a source setting changes.
+    LaunchedEffect(sourceKey) {
         val urls = settings.epgUrl.split(',', '\n').map { it.trim() }.filter { it.isNotBlank() }
+            .toMutableList()
+        // A JioTV-Go server publishes its own guide for exactly these channels.
+        JioTvGo.normalize(settings.jioTvGoUrl)?.let { urls += JioTvGo.epgUrl(it) }
         if (urls.isEmpty()) {
             epg = emptyMap()
         } else {
@@ -154,6 +179,7 @@ private fun AppRoot(settings: Settings) {
                         channels = channels,
                         loading = loading,
                         error = error,
+                        sourceNotice = sourceNotice,
                         favourites = favourites,
                         onToggleFavourite = ::toggleFavourite,
                         onOpenChannel = ::openChannel,
@@ -173,6 +199,7 @@ private fun AppRoot(settings: Settings) {
                     Screen.Settings -> SettingsScreen(
                         settings = settings,
                         onSave = {
+                            sourceKey++
                             screen = Screen.Channels
                             channels = null
                             load(forceRefresh = true)

@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import com.indian.iptv.data.db.CategoryEntity
 import com.indian.iptv.data.db.ChannelDao
+import com.indian.iptv.data.db.ProgrammeEntity
 import com.indian.iptv.data.db.toDomain
 import com.indian.iptv.data.db.toEntity
 import com.indian.iptv.data.remote.HttpClient
@@ -92,8 +93,9 @@ class PlaylistRefreshUseCase(
         return try {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val repo = primaryRepository() ?: error("No source configured.")
-                    writeEpg(repo)
+                    val repos = repositories()
+                    if (repos.isEmpty()) error("No source configured.")
+                    writeEpg(repos)
                 }.onFailure { Log.w(TAG, "EPG refresh failed", it) }
             }
         } finally {
@@ -101,14 +103,30 @@ class PlaylistRefreshUseCase(
         }
     }
 
-    private suspend fun writeEpg(repo: PlaylistRepository) {
+    /**
+     * Fills Now/Next from every configured source.
+     *
+     * The main source comes first, so its programmes win over a duplicate from an
+     * extra source (JioTV-Go's own guide, for example). A source without a guide
+     * simply contributes nothing.
+     */
+    private suspend fun writeEpg(repos: List<PlaylistRepository>) {
         val keys = dao.liveEpgKeys().toHashSet()
         if (keys.isEmpty()) return
-        val programmes = repo.fetchProgrammes(keys) ?: return
-        if (programmes.isEmpty()) return
-        dao.replaceProgrammes(programmes)
+        val merged = LinkedHashMap<Pair<String, Long>, ProgrammeEntity>()
+        for (repo in repos) {
+            val programmes = runCatching { repo.fetchProgrammes(keys) }
+                .onFailure { Log.w(TAG, "EPG source failed: ${it.message}") }
+                .getOrNull() ?: continue
+            for (programme in programmes) {
+                val key = programme.channelKey to programme.startMs
+                if (!merged.containsKey(key)) merged[key] = programme
+            }
+        }
+        if (merged.isEmpty()) return
+        dao.replaceProgrammes(merged.values.toList())
         settings.markEpgRefresh()
-        Log.i(TAG, "EPG refreshed: ${programmes.size} programmes")
+        Log.i(TAG, "EPG refreshed: ${merged.size} programmes")
     }
 
     private suspend fun primaryRepository(): PlaylistRepository? =
@@ -131,6 +149,15 @@ class PlaylistRefreshUseCase(
         if (settings.addonsEnabled.first() && addonUrls.isNotEmpty()) {
             repos += AddonPlaylistRepository(addonUrls, dao, settings, addonResolver)
         }
+        // JioTV-Go is another independent source: its channels are merged into the
+        // same catalogue instead of replacing anything.
+        val jioUrl = settings.jioTvGoUrl.first()
+        if (settings.jioTvGoEnabled.first()) {
+            val base = com.indian.iptv.data.jiotv.JioTvGo.normalize(jioUrl)
+            if (base != null) {
+                repos += JioTvGoPlaylistRepository(base, settings.jioTvGoQuality.first())
+            }
+        }
         return repos
     }
 
@@ -147,26 +174,40 @@ class PlaylistRefreshUseCase(
         val etag = if (fetchPrimaryFresh) null else settings.playlistEtag.first()
         val lastMod = if (fetchPrimaryFresh) null else settings.playlistLastModified.first()
         val snapshots = repos.map { repo ->
-            if (repo === primary) repo.fetch(etag, lastMod) { p -> _progress.value = p }
-            else repo.fetch(null, null) { p -> _progress.value = p }
+            if (repo === primary) {
+                repo.fetch(etag, lastMod) { p -> _progress.value = p }
+            } else {
+                // An extra source (add-ons, JioTV-Go) is best-effort: a server that is
+                // offline must not sink the refresh of the main source.
+                runCatching { repo.fetch(null, null) { p -> _progress.value = p } }
+                    .onFailure { Log.w(TAG, "Extra source failed: ${it.message}") }
+                    .getOrDefault(PlaylistSnapshot(channels = emptyList()))
+            }
         }
         if (snapshots.all { it.notModified }) {
             settings.markRefreshSuccess()
             onCatalogueReady()
-            epgMutex.withLock { runCatching { writeEpg(primary) } }
+            epgMutex.withLock { runCatching { writeEpg(repos) } }
             return
         }
 
         val t0 = SystemClock.elapsedRealtime()
         val domainChannels = snapshots.flatMap { it.channels }.toMutableList()
         if (repos.size > 1) {
-            // Add-on catalog fetches are best-effort. A timeout on one large catalog must
-            // not delete rows from sources that were already imported — merge any stored
-            // add-on rows that this pass did not produce instead of losing them.
-            val existingAddon = runCatching { dao.addonChannels().map { it.toDomain() } }
-                .getOrDefault(emptyList())
+            // Extra sources are best-effort. A timeout on one of them must not delete the
+            // rows it already imported — merge the stored rows this pass did not produce.
+            // Only sources that are still enabled are preserved, so switching a source off
+            // really removes its channels.
+            val preserveAddons = repos.any { it is AddonPlaylistRepository }
+            val preserveJio = repos.any { it is JioTvGoPlaylistRepository }
+            val existing = runCatching {
+                buildList {
+                    if (preserveAddons) addAll(dao.addonChannels().map { it.toDomain() })
+                    if (preserveJio) addAll(dao.jioTvGoChannels().map { it.toDomain() })
+                }
+            }.getOrDefault(emptyList())
             val produced = domainChannels.mapTo(HashSet()) { it.id }
-            domainChannels += existingAddon.filterNot { it.id in produced }
+            domainChannels += existing.filterNot { it.id in produced }
         }
         val channels = domainChannels.mapIndexed { i, c -> c.toEntity(i) }
         val categories = domainChannels
@@ -201,7 +242,7 @@ class PlaylistRefreshUseCase(
         } else {
             // M3U snapshots carry no guide. Populate Now/Next from the bundled tvepg
             // feeds in the same refresh, now that the enriched epgChannelIds are stored.
-            epgMutex.withLock { runCatching { writeEpg(primary) } }
+            epgMutex.withLock { runCatching { writeEpg(repos) } }
         }
     }
 

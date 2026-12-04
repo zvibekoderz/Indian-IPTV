@@ -71,6 +71,13 @@ data class SettingsUiState(
     val addonTesting: Boolean = false,
     val addonTestResult: String? = null,
     val addonsSaved: Boolean = false,
+    // ── JioTV-Go source ───────────────────────────────────────────────
+    val jioTvGoEnabled: Boolean = false,
+    val jioTvGoUrl: String = "",
+    val jioTvGoQuality: String = "auto",
+    val jioTvGoTesting: Boolean = false,
+    val jioTvGoTestResult: String? = null,
+    val jioTvGoSaved: Boolean = false,
 )
 
 /** Language choices offered for audio and subtitles, as ISO 639-1 codes ("" = no preference). */
@@ -89,6 +96,8 @@ class SettingsViewModel : ViewModel() {
     private var initialCategoryFilter: String = ""
     /** True while the user is editing add-on URLs; stored values must not replace them. */
     private var addonUrlsDirty = false
+    /** True while the user is editing the JioTV-Go address. */
+    private var jioTvGoUrlDirty = false
 
     init {
         viewModelScope.launch {
@@ -156,6 +165,19 @@ class SettingsViewModel : ViewModel() {
             .onEach { enabled ->
                 _state.update { it.copy(recentlyPlayedEnabled = enabled) }
             }
+            .launchIn(viewModelScope)
+
+        // JioTV-Go: the typed address wins over the stored one until it is saved.
+        app.settings.jioTvGoUrl
+            .onEach { url ->
+                if (!jioTvGoUrlDirty) _state.update { it.copy(jioTvGoUrl = url) }
+            }
+            .launchIn(viewModelScope)
+        app.settings.jioTvGoEnabled
+            .onEach { v -> _state.update { it.copy(jioTvGoEnabled = v) } }
+            .launchIn(viewModelScope)
+        app.settings.jioTvGoQuality
+            .onEach { v -> _state.update { it.copy(jioTvGoQuality = v) } }
             .launchIn(viewModelScope)
 
         // Add-on sources + persistent dead-link list.
@@ -486,6 +508,69 @@ class SettingsViewModel : ViewModel() {
 
     fun clearDeadLinks() {
         app.appScope.launch { app.addonStreamResolver.clearDead() }
+    }
+
+    // ── JioTV-Go source ───────────────────────────────────────────────
+
+    fun setJioTvGoUrl(value: String) {
+        jioTvGoUrlDirty = true
+        _state.update { it.copy(jioTvGoUrl = value, jioTvGoSaved = false) }
+    }
+
+    fun setJioTvGoEnabled(enabled: Boolean) {
+        _state.update { it.copy(jioTvGoEnabled = enabled, jioTvGoSaved = false) }
+        viewModelScope.launch {
+            app.settings.setJioTvGoEnabled(enabled)
+            // Switching the source off removes its channels on the next refresh;
+            // switching it on imports them straight away.
+            app.appScope.launch { app.refreshUseCase(force = true) }
+        }
+    }
+
+    fun cycleJioTvGoQuality() {
+        val qualities = com.indian.iptv.data.jiotv.JioTvGo.qualities
+        val current = _state.value.jioTvGoQuality
+        val next = qualities[(qualities.indexOf(current) + 1).mod(qualities.size)]
+        _state.update { it.copy(jioTvGoQuality = next, jioTvGoSaved = false) }
+        viewModelScope.launch { app.settings.setJioTvGoQuality(next) }
+    }
+
+    /** Persist the server address and import its channels when the source is on. */
+    fun saveJioTvGo() {
+        val raw = _state.value.jioTvGoUrl.trim()
+        val base = com.indian.iptv.data.jiotv.JioTvGo.normalize(raw)
+        if (raw.isNotEmpty() && base == null) {
+            _state.update { it.copy(jioTvGoTestResult = "Enter a valid http(s) server address") }
+            return
+        }
+        viewModelScope.launch {
+            app.settings.setJioTvGoUrl(base.orEmpty())
+            jioTvGoUrlDirty = false
+            _state.update {
+                it.copy(jioTvGoUrl = base.orEmpty(), jioTvGoSaved = true, jioTvGoTestResult = null)
+            }
+            if (base != null && !_state.value.jioTvGoEnabled) {
+                app.settings.setJioTvGoEnabled(true)
+                _state.update { it.copy(jioTvGoEnabled = true) }
+            }
+            app.appScope.launch { app.refreshUseCase(force = true) }
+        }
+    }
+
+    /** Reads the channel list once and reports how many channels the server offers. */
+    fun testJioTvGo() {
+        val base = com.indian.iptv.data.jiotv.JioTvGo.normalize(_state.value.jioTvGoUrl)
+        if (base == null) {
+            _state.update { it.copy(jioTvGoTestResult = "Enter a valid http(s) server address") }
+            return
+        }
+        _state.update { it.copy(jioTvGoTesting = true, jioTvGoTestResult = null) }
+        viewModelScope.launch {
+            val result = runCatching { com.indian.iptv.data.jiotv.JioTvGo.channels(base) }
+                .map { "Reachable · ${it.size} channels" }
+                .getOrElse { "Unreachable: ${it.message ?: "unknown error"}" }
+            _state.update { it.copy(jioTvGoTesting = false, jioTvGoTestResult = result) }
+        }
     }
 
     private companion object {

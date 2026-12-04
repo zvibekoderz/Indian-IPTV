@@ -40,8 +40,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.indian.iptv.mobile.data.JioTvGo
 import com.indian.iptv.mobile.data.Settings
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -61,6 +64,12 @@ fun SettingsScreen(
 ) {
     var urls by remember { mutableStateOf(settings.m3uUrls.joinToString("\n")) }
     var epgUrl by remember { mutableStateOf(settings.epgUrl) }
+    var jioUrl by remember { mutableStateOf(settings.jioTvGoUrl) }
+    var jioQuality by remember { mutableStateOf(settings.jioTvGoQuality) }
+    var jioTesting by remember { mutableStateOf(false) }
+    var jioStatus by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -92,6 +101,79 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(16.dp))
             AccentPicker(settings)
+            Spacer(Modifier.height(24.dp))
+            Text("JioTV-Go", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Import the channels of your own JioTV-Go server. It must already be " +
+                    "running and signed in with your Jio number. Leave the address blank " +
+                    "to switch the source off.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = jioUrl,
+                onValueChange = { jioUrl = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Server address") },
+                placeholder = { Text("http://192.168.1.10:5001") },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Stream quality", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                JioTvGo.qualities.forEach { quality ->
+                    FilterChip(
+                        selected = jioQuality == quality,
+                        onClick = { jioQuality = quality },
+                        label = { Text(quality.replaceFirstChar { it.uppercase() }) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val base = JioTvGo.normalize(jioUrl)
+                        if (base == null) {
+                            jioStatus = "Enter a valid http(s) server address"
+                        } else {
+                            jioTesting = true
+                            jioStatus = null
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val result = runCatching { JioTvGo.load(context, base, forceRefresh = true) }
+                                    .map { "Reachable · ${it.size} channels" }
+                                    .getOrElse { "Unreachable: ${it.message ?: "unknown error"}" }
+                                jioTesting = false
+                                jioStatus = result
+                            }
+                        }
+                    },
+                    enabled = !jioTesting,
+                ) { Text(if (jioTesting) "Testing…" else "Test") }
+                Button(
+                    onClick = {
+                        val base = JioTvGo.normalize(jioUrl)
+                        if (jioUrl.isNotBlank() && base == null) {
+                            jioStatus = "Enter a valid http(s) server address"
+                        } else {
+                            settings.jioTvGoUrl = base.orEmpty()
+                            settings.jioTvGoQuality = jioQuality
+                            onSave()
+                        }
+                    },
+                ) { Text("Save & import") }
+            }
+            jioStatus?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Spacer(Modifier.height(24.dp))
             Text("Playlist URLs (M3U, one per line)", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))

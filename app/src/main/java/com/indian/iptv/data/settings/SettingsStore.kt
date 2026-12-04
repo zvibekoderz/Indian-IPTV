@@ -211,6 +211,34 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[ADDONS_ENABLED] = enabled }
     }
 
+    // ── JioTV-Go ────────────────────────────────────────────────────────
+
+    /** Whether the JioTV-Go server is imported into the main catalogue. */
+    val jioTvGoEnabled: Flow<Boolean> = context.dataStore.data.map { it[JIO_TV_GO_ENABLED] ?: false }
+
+    suspend fun setJioTvGoEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[JIO_TV_GO_ENABLED] = enabled }
+    }
+
+    /** Address of the user's own JioTV-Go server, e.g. `http://192.168.1.10:5001`. */
+    val jioTvGoUrl: Flow<String> = context.dataStore.data.map { it[JIO_TV_GO_URL].orEmpty() }
+
+    suspend fun setJioTvGoUrl(value: String) {
+        context.dataStore.edit { prefs ->
+            val clean = value.trim()
+            if (clean.isEmpty()) prefs.remove(JIO_TV_GO_URL) else prefs[JIO_TV_GO_URL] = clean
+        }
+    }
+
+    /** Stream quality requested from the server: auto, high, medium or low. */
+    val jioTvGoQuality: Flow<String> = context.dataStore.data.map { it[JIO_TV_GO_QUALITY] ?: "auto" }
+
+    suspend fun setJioTvGoQuality(value: String) {
+        val clean = value.trim().lowercase().takeIf { it in JIO_TV_GO_QUALITIES } ?: "auto"
+        context.dataStore.edit { prefs -> prefs[JIO_TV_GO_QUALITY] = clean }
+    }
+
+
     /** Re-probe and upgrade add-on streams in the background whenever the TV boots. */
     val addonBootResolution: Flow<Boolean> = context.dataStore.data.map { it[ADDON_BOOT_RESOLUTION] ?: true }
 
@@ -516,6 +544,10 @@ class SettingsStore(private val context: Context) {
         val ADDON_URL = stringPreferencesKey("stremio_addon_url")
         val ADDON_URLS = stringPreferencesKey("stremio_addon_urls")
         val ADDONS_ENABLED = booleanPreferencesKey("addons_enabled")
+        val JIO_TV_GO_ENABLED = booleanPreferencesKey("jiotv_go_enabled")
+        val JIO_TV_GO_URL = stringPreferencesKey("jiotv_go_url")
+        val JIO_TV_GO_QUALITY = stringPreferencesKey("jiotv_go_quality")
+        val JIO_TV_GO_QUALITIES = setOf("auto", "high", "medium", "low")
         val ADDON_BOOT_RESOLUTION = booleanPreferencesKey("addon_boot_resolution")
         val LAST_ADDON_RESOLUTION = stringPreferencesKey("last_addon_resolution")
         val ADDON_URLS_MIGRATED = booleanPreferencesKey("addon_urls_migrated")

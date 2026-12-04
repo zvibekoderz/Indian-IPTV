@@ -25,12 +25,21 @@ object TvepgEpg {
         "https://avkb.short.gy/tsepg.xml.gz",
     )
 
-    suspend fun fetch(epgKeys: Set<String>): List<ProgrammeEntity> = withContext(Dispatchers.IO) {
+    /**
+     * Fetches [feeds] and keeps only programmes for the channel ids in [epgKeys].
+     *
+     * [feeds] defaults to the bundled tvepg feeds; a JioTV-Go server passes its
+     * own `/epg.xml.gz` instead, since it uses the same XMLTV shape.
+     */
+    suspend fun fetch(
+        epgKeys: Set<String>,
+        feeds: List<String> = FEEDS,
+    ): List<ProgrammeEntity> = withContext(Dispatchers.IO) {
         if (epgKeys.isEmpty()) return@withContext emptyList()
 
         // LinkedHashMap so a programme from an earlier feed wins over a duplicate later on.
         val merged = LinkedHashMap<Pair<String, Long>, ProgrammeEntity>()
-        for (url in FEEDS) {
+        for (url in feeds) {
             runCatching {
                 val request = Request.Builder()
                     .url(url)

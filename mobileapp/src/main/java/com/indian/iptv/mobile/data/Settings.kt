@@ -119,6 +119,22 @@ class Settings(context: Context) {
             prefs.edit().putInt(KEY_THEME_MODE, value.coerceIn(THEME_SYSTEM, THEME_DARK)).apply()
         }
 
+    /** Address of the user's own JioTV-Go server. Blank = the source is off. */
+    var jioTvGoUrl: String
+        get() = prefs.getString(KEY_JIO_TV_GO_URL, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_JIO_TV_GO_URL, value.trim()).apply()
+        }
+
+    /** Stream quality requested from the JioTV-Go server: auto, high, medium or low. */
+    var jioTvGoQuality: String
+        get() = prefs.getString(KEY_JIO_TV_GO_QUALITY, "auto") ?: "auto"
+        set(value) {
+            val clean = value.trim().lowercase().takeIf { it in JIO_TV_GO_QUALITIES } ?: "auto"
+            prefs.edit().putString(KEY_JIO_TV_GO_QUALITY, clean).apply()
+        }
+
+
     /** Accent colour of the app, as an ARGB int. Defaults to Stremio's brand purple. */
     var themeAccent: Int
         get() = prefs.getInt(KEY_THEME_ACCENT, DEFAULT_THEME_ACCENT)
@@ -149,6 +165,9 @@ class Settings(context: Context) {
         /** Stremio's brand purple — the default accent colour of the app. */
         const val DEFAULT_THEME_ACCENT: Int = 0xFF685CEE.toInt()
 
+        /** Quality levels accepted by a JioTV-Go server. */
+        val JIO_TV_GO_QUALITIES = setOf("auto", "high", "medium", "low")
+
         private const val KEY_URLS = "m3u_urls"
         private const val KEY_FAVOURITES = "favourite_urls"
         private const val KEY_BRIDGE_FAVOURITES = "bridge_favourites"
@@ -160,5 +179,7 @@ class Settings(context: Context) {
         private const val KEY_ADDON_URLS = "stremio_addon_urls"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_THEME_ACCENT = "theme_accent"
+        private const val KEY_JIO_TV_GO_URL = "jiotv_go_url"
+        private const val KEY_JIO_TV_GO_QUALITY = "jiotv_go_quality"
     }
 }

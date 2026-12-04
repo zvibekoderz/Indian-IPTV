@@ -109,6 +109,10 @@ fun SettingsScreen(
                 AddonsSection(state = state, vm = vm)
             }
 
+            SettingsSection(title = "JioTV-Go") {
+                JioTvGoSection(state = state, vm = vm)
+            }
+
             SettingsSection(title = stringResource(R.string.settings_section_appearance)) {
                 Text(
                     stringResource(R.string.settings_theme_title),
@@ -407,6 +411,61 @@ private fun SourceSection(
 
     Spacer(Modifier.height(4.dp))
     PhoneSetupPanel()
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun JioTvGoSection(state: SettingsUiState, vm: SettingsViewModel) {
+    Text(
+        "Import the channels of your own JioTV-Go server into the main UI.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = IptvPalette.TextSecondary,
+    )
+    SwitchRow(
+        title = "Import JioTV-Go channels",
+        body = "The server's channels appear as normal rails, with logos, categories and its programme guide.",
+        checked = state.jioTvGoEnabled,
+        onToggle = { vm.setJioTvGoEnabled(!state.jioTvGoEnabled) },
+    )
+    OutlinedTextField(
+        value = state.jioTvGoUrl,
+        onValueChange = vm::setJioTvGoUrl,
+        label = { androidx.compose.material3.Text("JioTV-Go server address") },
+        placeholder = { androidx.compose.material3.Text("http://192.168.1.10:5001") },
+        singleLine = true,
+        modifier = Modifier.width(640.dp),
+    )
+    ChoiceRow(
+        title = "Stream quality",
+        value = when (state.jioTvGoQuality) {
+            "high" -> "High"
+            "medium" -> "Medium"
+            "low" -> "Low"
+            else -> "Auto"
+        },
+        onClick = vm::cycleJioTvGoQuality,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = vm::testJioTvGo) { Text(if (state.jioTvGoTesting) "Testing…" else "Test") }
+        Button(onClick = vm::saveJioTvGo) { Text("Save & import") }
+    }
+    state.jioTvGoTestResult?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = IptvPalette.AccentSoft)
+    }
+    if (state.jioTvGoSaved) {
+        Text(
+            "Server saved. Channels are importing in the background.",
+            style = MaterialTheme.typography.bodySmall,
+            color = IptvPalette.AccentSoft,
+        )
+    }
+    Text(
+        "JioTV-Go must already be running and signed in with your Jio number. " +
+            "Use 127.0.0.1:5001 when it runs on this device, or its LAN address when it runs elsewhere. " +
+            "Lower the quality if streams buffer.",
+        style = MaterialTheme.typography.bodySmall,
+        color = IptvPalette.TextSecondary,
+    )
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)

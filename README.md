@@ -48,6 +48,8 @@ immersive full-screen playback and a Fit/Fill/Zoom aspect-ratio toggle.
 - **Type the source on your phone** — Settings shows a QR code; scanning it opens a small form in the phone's browser (a token-protected LAN server) and submits the playlist URL or Xtream credentials straight to the TV
 - **M3U / M3U8** playlists (extended format with `tvg-*`, `group-title`, and **`#EXTVLCOPT`** custom headers)
 - **Xtream Codes** accounts (live, VOD, series) via a typed Retrofit client
+- **JioTV-Go** — point the app at your own [JioTV-Go](https://github.com/JioTV-Go/jiotv_go) server (for example `http://192.168.1.10:5001`) and its channels are imported as ordinary TV channels, with logos, categories and the server's own XMLTV guide. Quality is selectable (Auto / High / Medium / Low) and the source can be switched off at any time. JioTV-Go must already be running and signed in with your Jio number; the app only talks to your server, never to the JioTV API directly
+- **Stremio add-ons** — one or more add-on URLs; their catalogues are merged and a title one add-on cannot resolve is looked up in the others
 - **Custom HTTP headers** per channel: `#EXTVLCOPT:http-user-agent=...` and `#EXTVLCOPT:http-referrer=...` — essential for providers that require specific User-Agent or Referrer
 - Unified `Channel` model (`TV`, `MOVIE`, `SERIES`) so the rest of the app doesn't care where the data came from
 - Local Room cache with ETag / Last-Modified awareness — refreshes fire only when the upstream playlist actually changed

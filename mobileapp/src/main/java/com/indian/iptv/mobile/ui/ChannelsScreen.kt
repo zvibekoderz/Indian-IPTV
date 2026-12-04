@@ -64,6 +64,8 @@ fun ChannelsScreen(
     loading: Boolean,
     error: String?,
     favourites: Set<String>,
+    /** A source that failed while the rest loaded (e.g. an offline JioTV-Go server). */
+    sourceNotice: String? = null,
     onToggleFavourite: (Channel) -> Unit,
     onOpenChannel: (Channel) -> Unit,
     onRefresh: () -> Unit,
@@ -122,6 +124,14 @@ fun ChannelsScreen(
                 singleLine = true,
                 placeholder = { Text("Search channels") },
             )
+            sourceNotice?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
 
             if (categories.isNotEmpty()) {
                 LazyRow(

@@ -232,6 +232,10 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE id LIKE 'addon:%' AND streamUrl IS NOT NULL")
     suspend fun addonChannels(): List<ChannelEntity>
 
+    /** Every channel that came from the JioTV-Go server, playable or not. */
+    @Query("SELECT * FROM channels WHERE id LIKE 'jiotv:%'")
+    suspend fun jioTvGoChannels(): List<ChannelEntity>
+
     @Query("UPDATE channels SET streamUrl = NULL WHERE streamUrl = :url")
     suspend fun clearStreamUrl(url: String)
 
