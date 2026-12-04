@@ -96,7 +96,13 @@ object JioTvGo {
             val body = response.body?.string().orEmpty()
             val json = runCatching { JSONObject(body) }
                 .getOrElse { throw JioTvGoException("JioTV-Go returned invalid JSON") }
-            parseChannels(json, baseUrl, quality)
+            val channels = parseChannels(json, baseUrl, quality)
+            if (channels.isEmpty() && json.optJSONArray("result") == null) {
+                // A server that is not signed in answers with an error object instead
+                // of a channel list; say so rather than importing nothing silently.
+                throw JioTvGoException("No channel list from JioTV-Go — is the server signed in?")
+            }
+            channels
         }
     }
 

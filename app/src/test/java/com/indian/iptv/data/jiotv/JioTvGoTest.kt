@@ -96,4 +96,13 @@ class JioTvGoTest {
     fun guideUrlPointsAtTheServer() {
         assertEquals("http://192.168.1.10:5001/epg.xml.gz", JioTvGo.epgUrl("http://192.168.1.10:5001/"))
     }
+
+    @Test
+    fun anErrorPayloadHasNoChannels() {
+        // A signed-out server answers with an error object; the caller turns the
+        // missing result array into a helpful message instead of an empty import.
+        val json = JSONObject("""{"message":"not logged in"}""")
+        assertTrue(JioTvGo.parseChannels(json, "http://x").isEmpty())
+        assertNull(json.optJSONArray("result"))
+    }
 }
