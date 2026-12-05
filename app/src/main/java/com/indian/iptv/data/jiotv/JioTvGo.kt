@@ -81,6 +81,27 @@ object JioTvGo {
     /** The server's own XMLTV guide. */
     fun epgUrl(baseUrl: String): String = "${baseUrl.trimEnd('/')}/epg.xml.gz"
 
+    /**
+     * Rewrites a JioTV-Go DASH entry to its HLS equivalent.
+     *
+     * `/live/mpd/{id}` serves a Widevine-protected MPD that needs a DRM license
+     * exchange this player does not perform. The same channel is always also
+     * available as plain HLS at `/live/{id}`, which plays without any DRM step.
+     *
+     * Any other URL is returned untouched, so ordinary DASH sources keep working.
+     * The query string is preserved: JioTV-Go puts the signed auth token there.
+     */
+    fun hlsFallback(url: String): String {
+        val query = url.substringAfter('?', "")
+        val path = url.substringBefore('?')
+        if (!path.contains("/live/mpd/")) return url
+        val rewritten = path.replace("/live/mpd/", "/live/")
+        return if (query.isEmpty()) rewritten else "$rewritten?$query"
+    }
+
+    /** True when [url] is a JioTV-Go DASH entry that needs the HLS fallback. */
+    fun needsHlsFallback(url: String): Boolean = hlsFallback(url) != url
+
     /** Downloads and parses the channel list. */
     suspend fun channels(
         baseUrl: String,

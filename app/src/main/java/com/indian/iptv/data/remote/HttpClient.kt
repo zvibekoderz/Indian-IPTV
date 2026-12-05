@@ -54,7 +54,11 @@ object HttpClient {
         .addInterceptor(loggingInterceptor())
         .build()
 
-    private val credentialQuery = Regex("""((?:username|password)=)[^&\s]*""")
+    // Signed stream URLs are credentials too: JioTV-Go's auth token, the CDN's
+    // hdntl/hdnea signatures and any ClearKey must never reach logcat.
+    private val credentialQuery = Regex(
+        """((?:username|password|auth|token|hdntl|hdnea|clearkey|license_key)=)[^&\s]*""",
+    )
     private val credentialPath = Regex("""/(live|movie|series|timeshift)/[^/\s]+/[^/\s]+/""")
 
     /** Scrubs Xtream credentials from both query strings and stream paths before logging. */

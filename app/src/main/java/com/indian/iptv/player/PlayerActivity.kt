@@ -27,6 +27,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -128,6 +129,8 @@ class PlayerActivity : ComponentActivity() {
     private var bannerJob: Job? = null
     private var numericJob: Job? = null
     private var autoRetryJob: Job? = null
+    /** The in-flight stream-type probe + prepare; cancelled when the channel changes. */
+    private var prepareJob: Job? = null
     private var nextEpisodeJob: Job? = null
 
     private var nextEpisodeInfo by mutableStateOf<NextEpisodeInfo?>(null)
@@ -538,10 +541,24 @@ class PlayerActivity : ComponentActivity() {
                     }
                     return
                 }
+                // Read the server's answer before deciding anything: a 4xx/5xx is a
+                // definitive verdict, not a transient network hiccup. The body matters
+                // because JioTV-Go wraps a provider 403 ("No eligible plans found")
+                // inside an HTTP 500.
+                val httpError = generateSequence(error.cause) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()
+                val httpStatus = httpError?.responseCode
+                val httpBody = httpError?.responseBody?.toString(Charsets.UTF_8)
                 val isTransient = code in
                     PlaybackException.ERROR_CODE_IO_UNSPECIFIED..
                     PlaybackException.ERROR_CODE_IO_NO_PERMISSION
-                if (isTransient && autoRetryCount < MAX_AUTO_RETRY) {
+                // Only network-level failures are worth another attempt. Retrying an
+                // entitlement refusal or a dead URL just delays the explanation.
+                val worthRetrying = isTransient &&
+                    httpStatus == null &&
+                    !PlaybackErrors.isEntitlement(httpStatus, httpBody)
+                if (worthRetrying && autoRetryCount < MAX_AUTO_RETRY) {
                     autoRetryCount++
                     Log.i(TAG, "transient IO error (${error.errorCodeName}); auto-retry $autoRetryCount")
                     autoRetryJob?.cancel()
@@ -559,9 +576,6 @@ class PlayerActivity : ComponentActivity() {
                 // Surface the actual HTTP status when the server rejected the stream —
                 // "BAD_HTTP_STATUS" alone doesn't say whether it was a 403 (headers/expired
                 // link) or a 404/5xx (dead URL / provider issue).
-                val httpStatus = generateSequence(error.cause) { it.cause }
-                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                    .firstOrNull()?.responseCode
                 // An add-on channel can pass the reachability probe yet die during
                 // real playback when its signed CDN token expires. Blacklist that URL
                 // so it is never reused, then fall back to the next best probed link.
@@ -644,22 +658,29 @@ class PlayerActivity : ComponentActivity() {
                             com.indian.iptv.data.addon.AddonStreamCache.isDrm(it)
                         } == true
                 } == true
+                // A container the player cannot decode is a format problem, not a
+                // network one — say so rather than showing a raw extractor error.
+                val isParserFailure = code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+                    code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
                 errorOverlay = ErrorState(
                     channelName = channel?.name.orEmpty(),
-                    message = if (drmFailure) {
-                        "This channel is DRM-protected and can't be played by the built-in player."
-                    } else {
-                        httpStatus?.let { status ->
-                            // 401/403 is what a CDN answers when the signed URL it was
-                            // given has expired — the usual reason a channel that
-                            // worked yesterday stops working today.
-                            if (status == 401 || status == 403) {
-                                "HTTP $status · the source rejected the request " +
-                                    "(its link has expired or the channel is unavailable)."
-                            } else {
-                                "HTTP $status · ${error.errorCodeName}"
-                            }
-                        } ?: error.message ?: error.errorCodeName
+                    message = when {
+                        drmFailure ->
+                            "This channel is DRM-protected and can't be played by the built-in player."
+                        httpStatus != null ->
+                            PlaybackErrors.httpMessage(
+                                httpStatus,
+                                httpBody,
+                                channel?.streamUrl.orEmpty(),
+                            )
+                        isParserFailure ->
+                            "This format is not supported by this player."
+                        code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                            code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                            PlaybackErrors.TIMEOUT_MESSAGE
+                        else -> error.message ?: error.errorCodeName
                     },
                     canSkip = channels.size > 1,
                 )
@@ -841,14 +862,7 @@ class PlayerActivity : ComponentActivity() {
                 }
             },
         )
-        val p = player ?: return
-        val mediaItem = MediaItem.fromUri(url)
-        if (resumeMs > 0L) {
-            p.setMediaItem(mediaItem, resumeMs)
-        } else {
-            p.setMediaItem(mediaItem)
-        }
-        p.prepare()
+        prepareMedia(channel, url, resumeMs)
         val app = IptvApp.get()
         val profileId = app.activeProfileId.value
         if (Catchup.isCatchupId(channel.id)) return
@@ -878,6 +892,60 @@ class PlayerActivity : ComponentActivity() {
                     ),
                 )
             }
+        }
+    }
+
+    /**
+     * Points the player at [url] with the media source that matches what the
+     * server actually serves.
+     *
+     * ExoPlayer's default factory guesses the container from the URL extension.
+     * JioTV-Go's `/live/{id}` has none and only redirects to `/render.m3u8?auth=…`
+     * later, so without this step the playlist text is handed to the progressive
+     * extractors and playback dies with "Error parsing container unsupported".
+     *
+     * URLs whose extension already says what they are skip the probe entirely, so
+     * ordinary IPTV, Xtream and add-on playback is unchanged.
+     */
+    private fun prepareMedia(channel: Channel, url: String, resumeMs: Long) {
+        prepareJob?.cancel()
+        prepareJob = lifecycleScope.launch {
+            // A JioTV-Go DASH entry is Widevine-protected and needs a license
+            // exchange this player does not perform. The very same channel is
+            // always published as plain HLS too, which needs no DRM step.
+            val effectiveUrl = com.indian.iptv.data.jiotv.JioTvGo.hlsFallback(url)
+            val type = try {
+                StreamTypeResolver.resolve(effectiveUrl, playbackHeaders.get())
+            } catch (e: StreamHttpException) {
+                // The server answered with an error page. Explain it instead of
+                // feeding that page to the decoders.
+                errorOverlay = ErrorState(
+                    channelName = channel.name,
+                    message = PlaybackErrors.httpMessage(e.status, e.body, e.url),
+                    canSkip = channels.size > 1,
+                )
+                return@launch
+            } catch (e: Exception) {
+                // A probe that cannot run (offline, DNS, timeout) is not a verdict on
+                // the channel: let ExoPlayer try, exactly as it did before.
+                null
+            }
+            // The user zapped to another channel while we were probing.
+            if (currentItemId != channel.id) return@launch
+            val p = player ?: return@launch
+            val builder = MediaItem.Builder().setUri(effectiveUrl)
+            when (type?.kind) {
+                StreamKind.HLS -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                StreamKind.DASH -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+                else -> Unit
+            }
+            val mediaItem = builder.build()
+            if (resumeMs > 0L) {
+                p.setMediaItem(mediaItem, resumeMs)
+            } else {
+                p.setMediaItem(mediaItem)
+            }
+            p.prepare()
         }
     }
 
@@ -1717,6 +1785,8 @@ class PlayerActivity : ComponentActivity() {
         numericJob = null
         autoRetryJob?.cancel()
         autoRetryJob = null
+        prepareJob?.cancel()
+        prepareJob = null
         nextEpisodeJob?.cancel()
         nextEpisodeJob = null
         nextEpisodeInfo = null

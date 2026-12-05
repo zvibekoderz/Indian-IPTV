@@ -78,7 +78,10 @@ class M3uPlaylistRepository(
                             } else {
                                 successCount++
                                 anyChanged = true
-                                val channels = body.charStream().buffered().useLines { M3uParser.parse(it) }
+                                val channels = body.charStream().buffered()
+                                    // The playlist URL is the base for relative stream
+                                    // entries (/render.m3u8?auth=…, segments/001.ts).
+                                    .useLines { M3uParser.parse(it, baseUrl = url) }
                                     .map(TvepgCatalogue::enrich)
                                 mergeInto(merged, channels, index)
                                 onProgress(ImportProgress(ImportProgress.Stage.Live, merged.size))

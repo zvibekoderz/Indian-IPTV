@@ -16,4 +16,17 @@ class HttpClientTest {
             HttpClient.redact("--> GET http://h/live/jan/geheim/1.ts"),
         )
     }
+
+    @Test
+    fun `redacts signed stream tokens`() {
+        // JioTV-Go signs every playlist, key and segment URL with an auth token.
+        assertEquals(
+            "--> GET http://h/render.m3u8?auth=***&channel_key_id=143",
+            HttpClient.redact("--> GET http://h/render.m3u8?auth=secretToken&channel_key_id=143"),
+        )
+        assertEquals(
+            "--> GET http://h/render.key?auth=***&channel_key_id=143",
+            HttpClient.redact("--> GET http://h/render.key?auth=secretToken&channel_key_id=143"),
+        )
+    }
 }

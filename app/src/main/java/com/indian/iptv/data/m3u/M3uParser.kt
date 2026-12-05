@@ -25,12 +25,20 @@ import java.security.MessageDigest
  */
 object M3uParser {
 
-    private val attrRegex = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
+    // Quoted values are the norm, but JioTV-Go writes `tvg-id=143` unquoted.
+    private val attrRegex = Regex("""([a-zA-Z0-9_-]+)=(?:"([^"]*)"|([^\s,]+))""")
     private val HASH_LENGTH = 16
 
-    fun parse(content: String): List<Channel> = parse(content.lineSequence())
+    fun parse(content: String, baseUrl: String? = null): List<Channel> =
+        parse(content.lineSequence(), baseUrl)
 
-    fun parse(lines: Sequence<String>): List<Channel> {
+    /**
+     * @param baseUrl the playlist's own URL. Stream lines that are relative —
+     *   `/render.m3u8?auth=…` or `segments/001.ts` — are resolved against it, with
+     *   their query string preserved. Without this, a relative entry is stored
+     *   verbatim and the player is handed a URL it cannot open.
+     */
+    fun parse(lines: Sequence<String>, baseUrl: String? = null): List<Channel> {
         val channels = mutableListOf<Channel>()
         val usedIds = HashMap<String, Int>()
         var pending: PendingEntry? = null
@@ -47,18 +55,22 @@ object M3uParser {
                     groupFromExtGrp = null
                 }
                 line.startsWith("#EXTGRP:") -> groupFromExtGrp = line.substringAfter(':').trim().ifBlank { null }
+                // #KODIPROP and every other directive is metadata, never a stream URL.
+                // The DRM details they carry (inputstream.adaptive.*) are handled by the
+                // player, which falls back to the channel's HLS URL for /live/mpd entries.
                 line.startsWith("#") -> continue
                 else -> {
                     val entry = pending ?: continue
                     val withGroup = if (entry.group == null && groupFromExtGrp != null) {
                         entry.copy(group = groupFromExtGrp)
                     } else entry
+                    val streamUrl = resolveUrl(line, baseUrl)
                     // Assign channel number for TV type
-                    val channelNumber = if (typeFor(line) == ContentType.TV) {
+                    val channelNumber = if (typeFor(streamUrl) == ContentType.TV) {
                         tvChannelIndex++
                         tvChannelIndex
                     } else null
-                    channels += withGroup.toChannel(line, usedIds, channelNumber)
+                    channels += withGroup.toChannel(streamUrl, usedIds, channelNumber)
                     pending = null
                     groupFromExtGrp = null
                 }
@@ -67,16 +79,39 @@ object M3uParser {
         return channels
     }
 
+    /**
+     * Resolves a stream line against the playlist URL.
+     *
+     * Absolute URLs are returned untouched. `/render.m3u8?auth=…` becomes
+     * `http://bridge:8080/render.m3u8?auth=…` — the auth query is part of the path
+     * here and must survive, because JioTV-Go signs every variant, key and segment
+     * separately.
+     */
+    internal fun resolveUrl(streamLine: String, baseUrl: String?): String {
+        val line = streamLine.trim()
+        val base = baseUrl?.trim().orEmpty()
+        if (base.isEmpty() || line.contains("://")) return line
+        return runCatching {
+            java.net.URI(base).resolve(line).toString()
+        }.getOrDefault(line)
+    }
+
     private fun parseExtInf(line: String): PendingEntry {
         val commaIdx = indexOfNameSeparator(line)
         val header = if (commaIdx >= 0) line.substring(0, commaIdx) else line
         val name = if (commaIdx >= 0) line.substring(commaIdx + 1).trim() else ""
-        val attrs = attrRegex.findAll(header).associate { it.groupValues[1] to it.groupValues[2] }
+        val attrs = attrRegex.findAll(header).associate {
+            // Group 2 is the quoted value, group 3 the unquoted one.
+            it.groupValues[1] to (it.groupValues[2].ifEmpty { it.groupValues[3] })
+        }
         return PendingEntry(
-            name = name,
+            // tvg-name is the fallback when the entry has no display name after the comma.
+            name = name.ifBlank { attrs["tvg-name"].orEmpty() },
             tvgId = attrs["tvg-id"]?.takeIf { it.isNotBlank() },
             logo = attrs["tvg-logo"]?.takeIf { it.isNotBlank() },
-            group = attrs["group-title"]?.takeIf { it.isNotBlank() },
+            // JioTV-Go repeats the genre in tvg-type; use it when group-title is absent.
+            group = attrs["group-title"]?.takeIf { it.isNotBlank() }
+                ?: attrs["tvg-type"]?.takeIf { it.isNotBlank() },
             language = attrs["tvg-language"]?.takeIf { it.isNotBlank() },
             country = attrs["tvg-country"]?.takeIf { it.isNotBlank() },
         )

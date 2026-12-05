@@ -98,6 +98,32 @@ class JioTvGoTest {
     }
 
     @Test
+    fun dashEntriesFallBackToTheirHlsEquivalent() {
+        // /live/mpd/{id} is Widevine-protected; /live/{id} is the same channel in HLS.
+        assertEquals(
+            "http://192.168.1.19:8080/live/3372",
+            JioTvGo.hlsFallback("http://192.168.1.19:8080/live/mpd/3372"),
+        )
+        assertEquals(
+            "http://192.168.1.19:8080/live/3372?auth=abc",
+            JioTvGo.hlsFallback("http://192.168.1.19:8080/live/mpd/3372?auth=abc"),
+        )
+        assertTrue(JioTvGo.needsHlsFallback("http://192.168.1.19:8080/live/mpd/3372"))
+    }
+
+    @Test
+    fun otherUrlsAreNotRewritten() {
+        assertEquals(
+            "http://192.168.1.19:8080/live/143",
+            JioTvGo.hlsFallback("http://192.168.1.19:8080/live/143"),
+        )
+        assertEquals(
+            "https://cdn.example.com/movie.mpd",
+            JioTvGo.hlsFallback("https://cdn.example.com/movie.mpd"),
+        )
+    }
+
+    @Test
     fun anErrorPayloadHasNoChannels() {
         // A signed-out server answers with an error object; the caller turns the
         // missing result array into a helpful message instead of an empty import.
