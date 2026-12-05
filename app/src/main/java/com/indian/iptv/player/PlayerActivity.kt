@@ -918,7 +918,9 @@ class PlayerActivity : ComponentActivity() {
                 StreamTypeResolver.resolve(effectiveUrl, playbackHeaders.get())
             } catch (e: StreamHttpException) {
                 // The server answered with an error page. Explain it instead of
-                // feeding that page to the decoders.
+                // feeding that page to the decoders — and stop the previous channel,
+                // so the user is not left watching it underneath the message.
+                player?.stop()
                 errorOverlay = ErrorState(
                     channelName = channel.name,
                     message = PlaybackErrors.httpMessage(e.status, e.body, e.url),
