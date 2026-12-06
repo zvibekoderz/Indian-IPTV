@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
@@ -236,6 +237,39 @@ class SettingsStore(private val context: Context) {
     suspend fun setJioTvGoQuality(value: String) {
         val clean = value.trim().lowercase().takeIf { it in JIO_TV_GO_QUALITIES } ?: "auto"
         context.dataStore.edit { prefs -> prefs[JIO_TV_GO_QUALITY] = clean }
+    }
+
+    // ── Phone remote control ───────────────────────────────────────────
+
+    /** Whether the phone remote-control server is running. */
+    val remoteControlEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[REMOTE_CONTROL_ENABLED] ?: true }
+
+    suspend fun setRemoteControlEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[REMOTE_CONTROL_ENABLED] = enabled }
+    }
+
+    /**
+     * The token the phone app has to send with every remote request.
+     *
+     * Read [ensureRemoteToken] once at startup to create it on first use; a
+     * write inside the `data` flow would deadlock DataStore.
+     */
+    val remoteToken: Flow<String> = context.dataStore.data.map { it[REMOTE_TOKEN].orEmpty() }
+
+    /** Returns the stored token, generating and persisting it on first use. */
+    suspend fun ensureRemoteToken(): String {
+        val existing = context.dataStore.data.map { it[REMOTE_TOKEN] }.first()
+        if (!existing.isNullOrBlank()) return existing
+        val generated = newRemoteToken()
+        context.dataStore.edit { it[REMOTE_TOKEN] = generated }
+        return generated
+    }
+
+    private fun newRemoteToken(): String {
+        val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+        val random = java.security.SecureRandom()
+        return (1..8).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
     }
 
 
@@ -547,6 +581,8 @@ class SettingsStore(private val context: Context) {
         val JIO_TV_GO_ENABLED = booleanPreferencesKey("jiotv_go_enabled")
         val JIO_TV_GO_URL = stringPreferencesKey("jiotv_go_url")
         val JIO_TV_GO_QUALITY = stringPreferencesKey("jiotv_go_quality")
+        val REMOTE_CONTROL_ENABLED = booleanPreferencesKey("remote_control_enabled")
+        val REMOTE_TOKEN = stringPreferencesKey("remote_control_token")
         val JIO_TV_GO_QUALITIES = setOf("auto", "high", "medium", "low")
         val ADDON_BOOT_RESOLUTION = booleanPreferencesKey("addon_boot_resolution")
         val LAST_ADDON_RESOLUTION = stringPreferencesKey("last_addon_resolution")

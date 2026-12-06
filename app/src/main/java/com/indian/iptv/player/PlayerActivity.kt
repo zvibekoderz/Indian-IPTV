@@ -504,6 +504,14 @@ class PlayerActivity : ComponentActivity() {
         })
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
+                com.indian.iptv.data.remotecontrol.RemoteControl.onPlaybackState(
+                    when (state) {
+                        Player.STATE_READY -> "PLAYING"
+                        Player.STATE_BUFFERING -> "BUFFERING"
+                        Player.STATE_ENDED -> "ENDED"
+                        else -> "IDLE"
+                    },
+                )
                 when (state) {
                     Player.STATE_READY -> {
                         measureFrameRate()
@@ -532,6 +540,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                com.indian.iptv.data.remotecontrol.RemoteControl.onPlaybackState("ERROR")
                 val channel = channels.getOrNull(currentIndex)
                 val code = error.errorCode
                 if (code == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
@@ -825,6 +834,10 @@ class PlayerActivity : ComponentActivity() {
         saveCurrentProgress()
         playingChannel?.let { if (it.id != channel.id && !Catchup.isCatchupId(it.id)) previousChannel = it }
         playingChannel = channel
+        // Let the phone remote show what is on the TV right now.
+        com.indian.iptv.data.remotecontrol.RemoteControl.onChannelStarted(
+            channel.id, channel.name, channel.logoUrl,
+        )
         if (!Catchup.isCatchupId(channel.id)) liveReturn = null
         currentIndex = index
         currentChannelType = channel.type
@@ -1795,6 +1808,7 @@ class PlayerActivity : ComponentActivity() {
         playerViewRef?.player = null
         player?.release()
         player = null
+        com.indian.iptv.data.remotecontrol.RemoteControl.onPlaybackStopped()
     }
 
     companion object {

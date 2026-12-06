@@ -78,6 +78,9 @@ data class SettingsUiState(
     val jioTvGoTesting: Boolean = false,
     val jioTvGoTestResult: String? = null,
     val jioTvGoSaved: Boolean = false,
+    // ── Phone remote control ──────────────────────────────────────────
+    val remoteControlEnabled: Boolean = true,
+    val remoteToken: String = "",
 )
 
 /** Language choices offered for audio and subtitles, as ISO 639-1 codes ("" = no preference). */
@@ -165,6 +168,14 @@ class SettingsViewModel : ViewModel() {
             .onEach { enabled ->
                 _state.update { it.copy(recentlyPlayedEnabled = enabled) }
             }
+            .launchIn(viewModelScope)
+
+        // Phone remote control: the switch and the token the phone needs.
+        app.settings.remoteControlEnabled
+            .onEach { v -> _state.update { it.copy(remoteControlEnabled = v) } }
+            .launchIn(viewModelScope)
+        app.settings.remoteToken
+            .onEach { v -> _state.update { it.copy(remoteToken = v) } }
             .launchIn(viewModelScope)
 
         // JioTV-Go: the typed address wins over the stored one until it is saved.
@@ -508,6 +519,13 @@ class SettingsViewModel : ViewModel() {
 
     fun clearDeadLinks() {
         app.appScope.launch { app.addonStreamResolver.clearDead() }
+    }
+
+    // ── Phone remote control ──────────────────────────────────────────
+
+    fun setRemoteControlEnabled(enabled: Boolean) {
+        _state.update { it.copy(remoteControlEnabled = enabled) }
+        app.setRemoteControlEnabled(enabled)
     }
 
     // ── JioTV-Go source ───────────────────────────────────────────────

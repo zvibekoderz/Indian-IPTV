@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A DPAD with an OK button in the middle: the remote-control mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,26 h0 a8,8 0 0 1 8,8 v40 a8,8 0 0 1 -8,8 h0 a8,8 0 0 1 -8,-8 v-40 a8,8 0 0 1 8,-8 z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M34,46 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8 z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M54,44 a10,10 0 1 0 0.001,0 z"
+        android:fillColor="#FF3A2585" />
+</vector>

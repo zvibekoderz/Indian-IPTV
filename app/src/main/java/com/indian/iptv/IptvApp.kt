@@ -69,6 +69,57 @@ class IptvApp : Application(), ImageLoaderFactory {
      */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** The phone remote-control server, started when the setting allows it. */
+    private var remoteServer: com.indian.iptv.data.remotecontrol.RemoteControlServer? = null
+
+    /**
+     * Starts the phone remote server and tracks the foreground activity, which is
+     * what the DPAD keys are dispatched to.
+     */
+    private fun initRemoteControl() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: android.app.Activity) {
+                com.indian.iptv.data.remotecontrol.RemoteControl.activity = activity
+            }
+            override fun onActivityPaused(activity: android.app.Activity) {
+                if (com.indian.iptv.data.remotecontrol.RemoteControl.activity === activity) {
+                    com.indian.iptv.data.remotecontrol.RemoteControl.activity = null
+                }
+            }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityStarted(a: android.app.Activity) {}
+            override fun onActivityStopped(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
+        appScope.launch {
+            if (!settings.remoteControlEnabled.first()) return@launch
+            val token = settings.ensureRemoteToken()
+            val server = com.indian.iptv.data.remotecontrol.RemoteControlServer(this@IptvApp, token)
+            remoteServer = server
+            server.start()
+        }
+    }
+
+    /** Starts or stops the phone remote server when the Settings switch changes. */
+    fun setRemoteControlEnabled(enabled: Boolean) {
+        appScope.launch {
+            settings.setRemoteControlEnabled(enabled)
+            if (enabled) {
+                if (remoteServer == null) {
+                    val token = settings.ensureRemoteToken()
+                    remoteServer = com.indian.iptv.data.remotecontrol.RemoteControlServer(
+                        this@IptvApp, token,
+                    ).also { it.start() }
+                }
+            } else {
+                remoteServer?.stop()
+                remoteServer = null
+            }
+        }
+    }
+
+
     /**
      * Active profile id as a hot StateFlow. Seeded with the built-in "default" id so
      * the very first read (which can happen before DataStore has emitted anything)
@@ -96,6 +147,7 @@ class IptvApp : Application(), ImageLoaderFactory {
         // HttpClient.okHttp for Retrofit construction, and Coil below reuses the same
         // instance so connection pools aren't fragmented.
         HttpClient.init(this)
+        initRemoteControl()
         // Persistent cache for the Bridge TV tab (probe + search results).
         BridgeTvCache.init(this)
         // Cache of probed add-on streams (best + instant playback fallbacks).

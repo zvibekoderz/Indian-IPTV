@@ -113,6 +113,10 @@ fun SettingsScreen(
                 JioTvGoSection(state = state, vm = vm)
             }
 
+            SettingsSection(title = "Remote control") {
+                RemoteControlSection(state = state, vm = vm)
+            }
+
             SettingsSection(title = stringResource(R.string.settings_section_appearance)) {
                 Text(
                     stringResource(R.string.settings_theme_title),
@@ -411,6 +415,41 @@ private fun SourceSection(
 
     Spacer(Modifier.height(4.dp))
     PhoneSetupPanel()
+}
+
+@Composable
+private fun RemoteControlSection(state: SettingsUiState, vm: SettingsViewModel) {
+    Text(
+        "Drive this TV from the Indian IPTV Remote phone app on the same Wi-Fi.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = IptvPalette.TextSecondary,
+    )
+    SwitchRow(
+        title = "Phone remote control",
+        body = "Runs a small server on this TV (port 8766) that the phone app talks to.",
+        checked = state.remoteControlEnabled,
+        onToggle = { vm.setRemoteControlEnabled(!state.remoteControlEnabled) },
+    )
+    if (state.remoteControlEnabled) {
+        val address = remember { com.indian.iptv.data.remotecontrol.RemoteControl.lanAddress() }
+        Text(
+            "Address: ${address ?: "this TV's IP"}:8766",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = IptvPalette.TextPrimary,
+        )
+        Text(
+            "Token: ${state.remoteToken}",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = IptvPalette.AccentSoft,
+        )
+        Text(
+            "Enter both in the phone app. The token is required, so nobody else on " +
+                "your Wi-Fi can change the channel. Keep the app (or the player) open — " +
+                "the server runs inside it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = IptvPalette.TextSecondary,
+        )
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)

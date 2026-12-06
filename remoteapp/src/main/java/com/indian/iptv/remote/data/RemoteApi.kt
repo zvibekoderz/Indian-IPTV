@@ -1,0 +1,149 @@
+package com.indian.iptv.remote.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/** One channel as the TV reports it. */
+data class RemoteChannel(
+    val id: String,
+    val name: String,
+    val logo: String?,
+    val group: String?,
+    val number: Int?,
+    val isHd: Boolean,
+)
+
+/** What the TV is playing right now. */
+data class NowPlaying(
+    val id: String?,
+    val name: String?,
+    val logo: String?,
+    val state: String,
+)
+
+/**
+ * Client for the remote-control server built into the Android TV app.
+ *
+ * Plain JSON over HTTP on the local network, with the token as a query
+ * parameter so a request can also be tried from a browser.
+ */
+class RemoteApi(host: String, private val token: String) {
+
+    private val base: String = run {
+        var value = host.trim().trimEnd('/')
+        if (!value.contains("://")) value = "http://$value"
+        if (!value.substringAfter("://").contains(':')) value = "$value:8766"
+        value
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    class RemoteException(message: String) : Exception(message)
+
+    private fun url(path: String, query: Map<String, String> = emptyMap()): String {
+        val params = (query + ("token" to token)).entries
+            .joinToString("&") { (k, v) ->
+                "$k=" + java.net.URLEncoder.encode(v, "UTF-8")
+            }
+        return "$base/$path?$params"
+    }
+
+    private suspend fun get(path: String, query: Map<String, String> = emptyMap()): JSONObject =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder().url(url(path, query)).build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 401) throw RemoteException("Wrong token — check it on the TV")
+                if (!response.isSuccessful) throw RemoteException("HTTP ${response.code} from the TV")
+                runCatching { JSONObject(body) }
+                    .getOrElse { throw RemoteException("The TV returned an unreadable response") }
+            }
+        }
+
+    private suspend fun post(path: String, payload: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(url(path))
+                .post(payload.toString().toRequestBody(JSON))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 401) throw RemoteException("Wrong token — check it on the TV")
+                if (!response.isSuccessful) throw RemoteException("HTTP ${response.code} from the TV")
+                runCatching { JSONObject(body) }.getOrElse { JSONObject() }
+            }
+        }
+
+    suspend fun status(): NowPlaying {
+        val json = get("remote/status")
+        val now = json.optJSONObject("nowPlaying") ?: JSONObject()
+        return NowPlaying(
+            id = now.optString("id").takeIf { it.isNotBlank() && it != "null" },
+            name = now.optString("name").takeIf { it.isNotBlank() && it != "null" },
+            logo = now.optString("logo").takeIf { it.isNotBlank() && it != "null" },
+            state = now.optString("state").ifBlank { "IDLE" },
+        )
+    }
+
+    suspend fun channels(query: String = "", limit: Int = 80): List<RemoteChannel> {
+        val json = get("remote/channels", mapOf("q" to query, "limit" to limit.toString()))
+        val array = json.optJSONArray("channels") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            RemoteChannel(
+                id = obj.optString("id"),
+                name = obj.optString("name"),
+                logo = obj.optString("logo").takeIf { it.startsWith("http", true) },
+                group = obj.optString("group").takeIf { it.isNotBlank() && it != "null" },
+                number = obj.optInt("number").takeIf { it > 0 },
+                isHd = obj.optBoolean("isHd"),
+            )
+        }
+    }
+
+    suspend fun favorites(): List<RemoteChannel> {
+        val json = get("remote/favorites")
+        val array = json.optJSONArray("channels") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            RemoteChannel(
+                id = obj.optString("id"),
+                name = obj.optString("name"),
+                logo = obj.optString("logo").takeIf { it.startsWith("http", true) },
+                group = obj.optString("group").takeIf { it.isNotBlank() && it != "null" },
+                number = null,
+                isHd = false,
+            )
+        }
+    }
+
+    /** Sends a DPAD / media key to the TV. Returns false when the TV rejected it. */
+    suspend fun key(name: String): Boolean =
+        post("remote/key", JSONObject().put("key", name)).optBoolean("ok")
+
+    suspend fun play(id: String, name: String): Boolean =
+        post("remote/play", JSONObject().put("id", id).put("name", name)).optBoolean("ok")
+
+    suspend fun favorite(id: String, favorite: Boolean): Boolean =
+        post("remote/favorite", JSONObject().put("id", id).put("favorite", favorite))
+            .optBoolean("ok")
+
+    suspend fun volume(direction: String): Boolean =
+        post("remote/volume", JSONObject().put("direction", direction)).optBoolean("ok")
+
+    suspend fun home(): Boolean = post("remote/home", JSONObject()).optBoolean("ok")
+
+    private companion object {
+        val JSON = "application/json; charset=utf-8".toMediaType()
+    }
+}
