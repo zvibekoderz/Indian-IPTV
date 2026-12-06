@@ -20,8 +20,8 @@ android {
         // Android 9 (API 28) floor, per project requirement.
         minSdk = 28
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.12.0"
+        versionCode = 20
+        versionName = "1.12.1"
     }
 
     signingConfigs {

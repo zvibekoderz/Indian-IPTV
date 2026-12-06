@@ -172,6 +172,10 @@ fun BridgeTvScreen(
 
     // Connect every configured add-on. One unreachable add-on must not stop the
     // others, so the failures are reported per add-on instead of thrown.
+    //
+    // The retry lives in THIS effect rather than a second one: two effects both
+    // reading the manifest and writing the catalogue list raced each other, so
+    // every catalogue was fetched twice and the rows flickered.
     LaunchedEffect(urls, connectKey) {
         val addons = StremioAddons(urls)
         if (addons.isEmpty) {
@@ -182,38 +186,27 @@ fun BridgeTvScreen(
         }
         connecting = true
         addonError = null
-        val connected = addons.connect()
-        connections = connected
-        catalogEntries = addons.catalogs(connected)
-            .filter { it.catalog.type.equals("tv", ignoreCase = true) }
-        selectedCatalogKey = ""
-        connecting = false
-        if (connected.none { it.isReady }) {
-            addonError = connected.firstNotNullOfOrNull { it.error } ?: "Couldn't reach any add-on"
-        }
-    }
-
-    // Bridge can be briefly unreachable or publish an empty manifest while its
-    // plugins load. Retry quietly until TV catalogues appear instead of stranding
-    // the screen with a timeout error. Handles both a failed connect and a healthy
-    // server that has not finished loading its plugins yet.
-    LaunchedEffect(urls, connectKey, tvCatalogs.isEmpty(), addonError) {
-        if (tvCatalogs.isNotEmpty()) return@LaunchedEffect
+        // Bridge can be briefly unreachable, or publish an empty manifest while its
+        // plugins load. Retry quietly until TV catalogues appear instead of
+        // stranding the screen with a timeout error.
         while (isActive) {
-            delay(MANIFEST_RETRY_MS)
-            val addons = StremioAddons(urls)
-            if (addons.isEmpty) continue
             val connected = addons.connect()
             val recovered = addons.catalogs(connected)
                 .filter { it.catalog.type.equals("tv", ignoreCase = true) }
+            connections = connected
             if (recovered.isNotEmpty()) {
-                connections = connected
                 catalogEntries = recovered
-                addonError = null
+                selectedCatalogKey = ""
                 connecting = false
-                Log.i("BridgeTv", "Manifest recovered with ${recovered.size} TV catalogues")
+                addonError = null
+                Log.i("BridgeTv", "Connected: ${recovered.size} TV catalogues")
                 break
             }
+            catalogEntries = emptyList()
+            connecting = false
+            addonError = connected.firstNotNullOfOrNull { it.error }
+                ?: "No live TV catalogues yet — retrying…"
+            delay(MANIFEST_RETRY_MS)
         }
     }
 
@@ -407,33 +400,44 @@ fun BridgeTvScreen(
                                 runCatching { owner.streams(entry.meta.type, entry.meta.id) }
                             }
                             if (streamsResult.isFailure) return@withPermit
-                            val playable = streamsResult.getOrThrow().firstOrNull { stream ->
+                            val streams = streamsResult.getOrThrow()
+                            val playable = streams.firstOrNull { stream ->
                                 !stream.isDrm && (
                                     BridgeTvCache.probe(stream.url)
                                         ?: StreamProbe.isPlayable(stream.url, stream.headers)
                                             .also { BridgeTvCache.putProbe(stream.url, it) }
                                     )
                             }
+                            // "The add-on publishes nothing for this title" is not the
+                            // same as "this link is dead". Many add-ons list upcoming
+                            // events or placeholders with no stream yet; deleting those
+                            // rows makes a healthy catalogue look broken, so they stay
+                            // visible with an explicit "no stream" note instead.
+                            val noStreamPublished = playable == null && streams.isEmpty()
                             withContext(Dispatchers.Main.immediate) {
                                 synchronized(entriesLock) {
                                     // Dead rows are removed and remembered so a later
                                     // catalogue batch cannot resurrect them.
-                                    if (playable == null) {
+                                    if (playable == null && !noStreamPublished) {
                                         deadEntryIds += entry.id
                                         working.removeAll { it.id == entry.id }
                                     }
-                                    entries = if (playable == null) {
-                                        entries.filterNot { it.id == entry.id }
-                                    } else {
-                                        entries.map { current ->
+                                    entries = when {
+                                        playable != null -> entries.map { current ->
                                             if (current.id == entry.id) {
                                                 current.copy(state = ProbeState.WORKING, stream = playable)
                                             } else current
                                         }
+                                        noStreamPublished -> entries.map { current ->
+                                            if (current.id == entry.id) {
+                                                current.copy(state = ProbeState.NO_STREAM)
+                                            } else current
+                                        }
+                                        else -> entries.filterNot { it.id == entry.id }
                                     }
                                     checkedCount++
                                 }
-                                if (playable == null) {
+                                if (playable == null && !noStreamPublished) {
                                     removedFavouriteIds += entry.meta.id
                                     saveFavourites(bridgeFavourites - entry.meta.id)
                                 }
@@ -504,6 +508,11 @@ fun BridgeTvScreen(
             sendToPlayer(entry, ready)
             return
         }
+        // Already known to have nothing to play: say so instead of deleting the row.
+        if (entry.state == ProbeState.NO_STREAM) {
+            checkError = "${entry.meta.name}: no stream available for this title"
+            return
+        }
         scope.launch {
             resolvingId = entry.id
             val resolved = withContext(Dispatchers.IO) {
@@ -526,12 +535,11 @@ fun BridgeTvScreen(
             resolvingId = null
             if (resolved == null) {
                 synchronized(entriesLock) {
-                    deadEntryIds += entry.id
-                    entries = entries.filterNot { it.id == entry.id }
-                    removedFavouriteIds += entry.meta.id
+                    entries = entries.map {
+                        if (it.id == entry.id) it.copy(state = ProbeState.NO_STREAM) else it
+                    }
                 }
-                saveFavourites(bridgeFavourites - entry.meta.id)
-                checkError = "Removed ${entry.meta.name} — no playable stream found"
+                checkError = "${entry.meta.name}: no stream available for this title"
                 return@launch
             }
             synchronized(entriesLock) {
@@ -762,6 +770,11 @@ fun BridgeTvScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                item.state == ProbeState.NO_STREAM -> Text(
+                                    "No stream available for this title",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                         IconButton(onClick = { toggleFavourite(item) }) {
@@ -845,7 +858,7 @@ private data class ChannelEntry(
     val id: String get() = "$catalogName|${meta.type}|${meta.id}"
 }
 
-private enum class ProbeState { PENDING, WORKING }
+private enum class ProbeState { PENDING, WORKING, NO_STREAM }
 
 // Channel/catalogue names that are always auto-favourited ("udya" is a common
 // spelling of Udaya in Bridge listings).
