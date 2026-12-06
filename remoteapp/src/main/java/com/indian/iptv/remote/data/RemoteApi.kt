@@ -131,6 +131,12 @@ class RemoteApi(host: String, private val token: String) {
     suspend fun key(name: String): Boolean =
         post("remote/key", JSONObject().put("key", name)).optBoolean("ok")
 
+    /** Reads the TV's current settings. */
+    suspend fun settings(): JSONObject = get("remote/settings")
+
+    /** Applies a partial settings update; returns the TV's acknowledgement. */
+    suspend fun updateSettings(payload: JSONObject): JSONObject = post("remote/settings", payload)
+
     suspend fun play(id: String, name: String): Boolean =
         post("remote/play", JSONObject().put("id", id).put("name", name)).optBoolean("ok")
 

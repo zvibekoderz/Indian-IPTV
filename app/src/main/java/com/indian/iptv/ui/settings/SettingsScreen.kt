@@ -1,6 +1,7 @@
 package com.indian.iptv.ui.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -432,6 +434,40 @@ private fun RemoteControlSection(state: SettingsUiState, vm: SettingsViewModel) 
     )
     if (state.remoteControlEnabled) {
         val address = remember { com.indian.iptv.data.remotecontrol.RemoteControl.lanAddress() }
+        // The QR carries the same two values, so the phone can pair by scanning
+        // instead of typing an IP address and a token by hand.
+        val payload = remember(address, state.remoteToken) {
+            address?.let { "iptvremote://connect?host=$it:8766&token=${state.remoteToken}" }
+        }
+        val qr = remember(payload) { payload?.let(::encodeQrBitmap) }
+        if (qr != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    bitmap = qr,
+                    contentDescription = "Scan with the IPTV Remote phone app",
+                    filterQuality = FilterQuality.None,
+                    modifier = Modifier
+                        .size(150.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White)
+                        .padding(8.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Column {
+                    Text(
+                        "Scan with IPTV Remote",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = IptvPalette.TextPrimary,
+                    )
+                    Text(
+                        "Point the phone's Scan QR button at this code — it fills in the address and token for you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IptvPalette.TextSecondary,
+                        modifier = Modifier.width(420.dp),
+                    )
+                }
+            }
+        }
         Text(
             "Address: ${address ?: "this TV's IP"}:8766",
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),

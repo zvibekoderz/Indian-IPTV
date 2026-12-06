@@ -1,7 +1,7 @@
 {
     "logs": [
         {
-            "outputFile": "com.indian.iptv.remote.remoteapp-mergeDebugResources-40:/values-ar/values-ar.xml",
+            "outputFile": "com.indian.iptv.remote.remoteapp-mergeDebugResources-41:/values-ar/values-ar.xml",
             "map": [
                 {
                     "source": "/root/.gradle/caches/transforms-4/7f2b1b35a64a504266634d736f5fb576/transformed/material3-release/res/values-ar/values-ar.xml",
@@ -52,6 +52,23 @@
                         "startOffsets": "105,198,300,395,498,601,703,8136",
                         "endColumns": "92,101,94,102,102,101,113,100",
                         "endOffsets": "193,295,390,493,596,698,812,8232"
+                    }
+                },
+                {
+                    "source": "/root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/res/values-ar/values-ar.xml",
+                    "from": {
+                        "startLines": "2,3,4,5",
+                        "startColumns": "4,4,4,4",
+                        "startOffsets": "55,117,167,300",
+                        "endColumns": "61,49,132,109",
+                        "endOffsets": "112,162,295,405"
+                    },
+                    "to": {
+                        "startLines": "85,86,87,88",
+                        "startColumns": "4,4,4,4",
+                        "startOffsets": "8678,8740,8790,8923",
+                        "endColumns": "61,49,132,109",
+                        "endOffsets": "8735,8785,8918,9028"
                     }
                 },
                 {

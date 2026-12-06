@@ -117,6 +117,8 @@ class RemoteControlServer(
                 method == "GET" && path == "remote/channels" ->
                     channelsJson(dao, query["q"].orEmpty(), query["limit"]?.toIntOrNull() ?: 60)
                 method == "GET" && path == "remote/favorites" -> favoritesJson(dao, app)
+                method == "GET" && path == "remote/settings" -> settingsJson(app)
+                method == "POST" && path == "remote/settings" -> updateSettingsJson(app, json)
                 method == "POST" && path == "remote/key" -> keyJson(json)
                 method == "POST" && path == "remote/play" -> playJson(json)
                 method == "POST" && path == "remote/favorite" -> favoriteJson(dao, app, json)
@@ -171,6 +173,107 @@ class RemoteControlServer(
             )
         }
         return JSONObject().put("count", rows.size).put("channels", array)
+    }
+
+    /** Every setting the phone is allowed to read and change. */
+    private suspend fun settingsJson(app: IptvApp): JSONObject {
+        val s = app.settings
+        return JSONObject()
+            .put("themeAccent", s.themeAccent.first())
+            .put("glassEnabled", s.glassEnabled.first())
+            .put("recentlyPlayedEnabled", s.recentlyPlayedEnabled.first())
+            .put("playerAspect", s.playerAspect.first())
+            .put("audioLanguage", s.preferredAudioLanguage.first())
+            .put("subtitleLanguage", s.preferredSubtitleLanguage.first())
+            .put("jioTvGoEnabled", s.jioTvGoEnabled.first())
+            .put("jioTvGoQuality", s.jioTvGoQuality.first())
+            .put("addonsEnabled", s.addonsEnabled.first())
+            .put("remoteControlEnabled", s.remoteControlEnabled.first())
+            .put("m3uUrls", JSONArray(s.m3uUrls.first()))
+            .put("addonUrls", JSONArray(s.addonUrls.first()))
+    }
+
+    /**
+     * Applies a partial settings update from the phone.
+     *
+     * Only the keys present in the payload are touched, and a change to the
+     * playlist or add-on lists kicks off a catalogue refresh so the new sources
+     * actually show up on the TV.
+     */
+    private suspend fun updateSettingsJson(app: IptvApp, json: JSONObject): JSONObject {
+        val s = app.settings
+        val changed = mutableListOf<String>()
+        if (json.has("themeAccent")) {
+            val argb = json.optInt("themeAccent")
+            s.setThemeAccent(argb)
+            // Apply it straight away too: the Settings screen's own observer is only
+            // alive while that screen is open.
+            com.indian.iptv.ui.theme.IptvPalette.setAccent(androidx.compose.ui.graphics.Color(argb))
+            changed += "themeAccent"
+        }
+        if (json.has("glassEnabled")) {
+            val enabled = json.optBoolean("glassEnabled")
+            s.setGlassEnabled(enabled)
+            com.indian.iptv.ui.theme.IptvPalette.setGlassEnabled(enabled)
+            changed += "glassEnabled"
+        }
+        if (json.has("recentlyPlayedEnabled")) {
+            s.setRecentlyPlayedEnabled(json.optBoolean("recentlyPlayedEnabled"))
+            changed += "recentlyPlayedEnabled"
+        }
+        if (json.has("playerAspect")) {
+            s.setPlayerAspect(json.optString("playerAspect"))
+            changed += "playerAspect"
+        }
+        if (json.has("audioLanguage")) {
+            s.setPreferredAudioLanguage(json.optString("audioLanguage"))
+            changed += "audioLanguage"
+        }
+        if (json.has("subtitleLanguage")) {
+            s.setPreferredSubtitleLanguage(json.optString("subtitleLanguage"))
+            changed += "subtitleLanguage"
+        }
+        if (json.has("jioTvGoQuality")) {
+            s.setJioTvGoQuality(json.optString("jioTvGoQuality"))
+            changed += "jioTvGoQuality"
+        }
+        if (json.has("jioTvGoEnabled")) {
+            s.setJioTvGoEnabled(json.optBoolean("jioTvGoEnabled"))
+            changed += "jioTvGoEnabled"
+        }
+        if (json.has("addonsEnabled")) {
+            s.setAddonsEnabled(json.optBoolean("addonsEnabled"))
+            changed += "addonsEnabled"
+        }
+        var sourceChanged = false
+        json.optJSONArray("m3uUrls")?.let { array ->
+            val urls = (0 until array.length())
+                .map { array.optString(it).trim() }
+                .filter { it.isNotBlank() }
+            s.saveM3uUrls(urls)
+            sourceChanged = true
+            changed += "m3uUrls"
+        }
+        json.optJSONArray("addonUrls")?.let { array ->
+            val urls = (0 until array.length())
+                .map { array.optString(it).trim() }
+                .filter { it.isNotBlank() }
+            s.setAddonUrls(urls)
+            sourceChanged = true
+            changed += "addonUrls"
+        }
+        if (sourceChanged) {
+            app.appScope.launch { app.refreshUseCase(force = true) }
+        }
+        // Deliberately last: switching the server off drops this very connection.
+        if (json.has("remoteControlEnabled")) {
+            app.setRemoteControlEnabled(json.optBoolean("remoteControlEnabled"))
+            changed += "remoteControlEnabled"
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("changed", JSONArray(changed))
+            .put("sourceRefresh", sourceChanged)
     }
 
     private fun keyJson(json: JSONObject): JSONObject {

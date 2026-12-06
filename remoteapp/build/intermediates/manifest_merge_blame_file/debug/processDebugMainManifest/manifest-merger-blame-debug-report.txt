@@ -1,8 +1,8 @@
 1<?xml version="1.0" encoding="utf-8"?>
 2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
 3    package="com.indian.iptv.remote"
-4    android:versionCode="1"
-5    android:versionName="1.0.0" >
+4    android:versionCode="2"
+5    android:versionName="1.1.0" >
 6
 7    <uses-sdk
 8        android:minSdkVersion="28"
@@ -14,125 +14,181 @@
 12    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 12-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:5:5-79
 12-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:5:22-76
-13
-14    <permission
-14-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:22:5-24:47
-15        android:name="com.indian.iptv.remote.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-15-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:23:9-81
-16        android:protectionLevel="signature" />
-16-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:24:9-44
-17
-18    <uses-permission android:name="com.indian.iptv.remote.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
-18-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:26:5-97
-18-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:26:22-94
+13    <!-- Only used when scanning the TV's pairing QR code. -->
+14    <uses-permission android:name="android.permission.CAMERA" />
+14-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:7:5-65
+14-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:7:22-62
+15
+16    <permission
+16-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:22:5-24:47
+17        android:name="com.indian.iptv.remote.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+17-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:23:9-81
+18        android:protectionLevel="signature" />
+18-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:24:9-44
 19
-20    <application
-20-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:7:5-25:19
-21        android:allowBackup="true"
-21-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:8:9-35
-22        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
-22-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:28:18-86
-23        android:debuggable="true"
-24        android:extractNativeLibs="false"
-25        android:icon="@mipmap/ic_launcher"
-25-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:9:9-43
-26        android:label="@string/app_name"
-26-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:11:9-41
-27        android:roundIcon="@mipmap/ic_launcher_round"
-27-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:10:9-54
-28        android:supportsRtl="true"
-28-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:12:9-35
-29        android:theme="@style/Theme.IptvRemote"
-29-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:13:9-48
-30        android:usesCleartextTraffic="true" >
-30-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:14:9-44
-31        <activity
-31-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:15:9-24:20
-32            android:name="com.indian.iptv.remote.MainActivity"
-32-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:16:13-41
-33            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
-33-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:17:13-87
-34            android:exported="true"
-34-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:18:13-36
-35            android:windowSoftInputMode="adjustResize" >
-35-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:19:13-55
-36            <intent-filter>
-36-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:20:13-23:29
-37                <action android:name="android.intent.action.MAIN" />
-37-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:21:17-69
-37-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:21:25-66
-38
-39                <category android:name="android.intent.category.LAUNCHER" />
-39-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:22:17-77
-39-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:22:27-74
-40            </intent-filter>
-41        </activity>
-42
-43        <provider
-43-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:24:9-32:20
-44            android:name="androidx.startup.InitializationProvider"
-44-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:25:13-67
-45            android:authorities="com.indian.iptv.remote.androidx-startup"
-45-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:26:13-68
-46            android:exported="false" >
-46-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:27:13-37
-47            <meta-data
-47-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:29:13-31:52
-48                android:name="androidx.emoji2.text.EmojiCompatInitializer"
-48-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:30:17-75
-49                android:value="androidx.startup" />
-49-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:31:17-49
-50            <meta-data
-50-->[androidx.lifecycle:lifecycle-process:2.8.2] /root/.gradle/caches/transforms-4/54a8480d0939128c53318bc42a6b3e1a/transformed/lifecycle-process-2.8.2/AndroidManifest.xml:29:13-31:52
-51                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
-51-->[androidx.lifecycle:lifecycle-process:2.8.2] /root/.gradle/caches/transforms-4/54a8480d0939128c53318bc42a6b3e1a/transformed/lifecycle-process-2.8.2/AndroidManifest.xml:30:17-78
-52                android:value="androidx.startup" />
-52-->[androidx.lifecycle:lifecycle-process:2.8.2] /root/.gradle/caches/transforms-4/54a8480d0939128c53318bc42a6b3e1a/transformed/lifecycle-process-2.8.2/AndroidManifest.xml:31:17-49
-53            <meta-data
-53-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:29:13-31:52
-54                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
-54-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:30:17-85
-55                android:value="androidx.startup" />
-55-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:31:17-49
-56        </provider>
-57
-58        <receiver
-58-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:34:9-52:20
-59            android:name="androidx.profileinstaller.ProfileInstallReceiver"
-59-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:35:13-76
-60            android:directBootAware="false"
-60-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:36:13-44
-61            android:enabled="true"
-61-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:37:13-35
-62            android:exported="true"
-62-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:38:13-36
-63            android:permission="android.permission.DUMP" >
-63-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:39:13-57
-64            <intent-filter>
-64-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:40:13-42:29
-65                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
-65-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:17-91
-65-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:25-88
-66            </intent-filter>
-67            <intent-filter>
-67-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:43:13-45:29
-68                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
-68-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:17-85
-68-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:25-82
-69            </intent-filter>
-70            <intent-filter>
-70-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:46:13-48:29
-71                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
-71-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:17-88
-71-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:25-85
-72            </intent-filter>
-73            <intent-filter>
-73-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:49:13-51:29
-74                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
-74-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:17-95
-74-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:25-92
-75            </intent-filter>
-76        </receiver>
-77    </application>
+20    <uses-permission android:name="com.indian.iptv.remote.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" /> <!-- Don't require camera, as this requires a rear camera. This allows it to work on the Nexus 7 -->
+20-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:26:5-97
+20-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:26:22-94
+21    <uses-feature
+21-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:25:5-27:36
+22        android:name="android.hardware.camera"
+22-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:26:9-47
+23        android:required="false" />
+23-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:27:9-33
+24    <uses-feature
+24-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:28:5-30:36
+25        android:name="android.hardware.camera.front"
+25-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:29:9-53
+26        android:required="false" /> <!-- TODO replace above two with next line after Android 4.2 -->
+26-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:30:9-33
+27    <!-- <uses-feature android:name="android.hardware.camera.any"/> -->
+28    <uses-feature
+28-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:33:5-35:36
+29        android:name="android.hardware.camera.autofocus"
+29-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:34:9-57
+30        android:required="false" />
+30-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:35:9-33
+31    <uses-feature
+31-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:36:5-38:36
+32        android:name="android.hardware.camera.flash"
+32-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:37:9-53
+33        android:required="false" />
+33-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:38:9-33
+34    <uses-feature
+34-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:39:5-41:36
+35        android:name="android.hardware.screen.landscape"
+35-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:40:9-57
+36        android:required="false" />
+36-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:41:9-33
+37    <uses-feature
+37-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:42:5-44:36
+38        android:name="android.hardware.wifi"
+38-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:43:9-45
+39        android:required="false" />
+39-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:44:9-33
+40
+41    <application
+41-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:9:5-27:19
+42        android:allowBackup="true"
+42-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:10:9-35
+43        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+43-->[androidx.core:core:1.13.1] /root/.gradle/caches/transforms-4/a710b062feabe9df8a12925b757d7b06/transformed/core-1.13.1/AndroidManifest.xml:28:18-86
+44        android:debuggable="true"
+45        android:extractNativeLibs="false"
+46        android:icon="@mipmap/ic_launcher"
+46-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:11:9-43
+47        android:label="@string/app_name"
+47-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:13:9-41
+48        android:roundIcon="@mipmap/ic_launcher_round"
+48-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:12:9-54
+49        android:supportsRtl="true"
+49-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:14:9-35
+50        android:theme="@style/Theme.IptvRemote"
+50-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:15:9-48
+51        android:usesCleartextTraffic="true" >
+51-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:16:9-44
+52        <activity
+52-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:17:9-26:20
+53            android:name="com.indian.iptv.remote.MainActivity"
+53-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:18:13-41
+54            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+54-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:19:13-87
+55            android:exported="true"
+55-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:20:13-36
+56            android:windowSoftInputMode="adjustResize" >
+56-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:21:13-55
+57            <intent-filter>
+57-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:22:13-25:29
+58                <action android:name="android.intent.action.MAIN" />
+58-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:23:17-69
+58-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:23:25-66
+59
+60                <category android:name="android.intent.category.LAUNCHER" />
+60-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:24:17-77
+60-->/root/projects/Indian-IPTV/remoteapp/src/main/AndroidManifest.xml:24:27-74
+61            </intent-filter>
+62        </activity>
+63
+64        <provider
+64-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:24:9-32:20
+65            android:name="androidx.startup.InitializationProvider"
+65-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:25:13-67
+66            android:authorities="com.indian.iptv.remote.androidx-startup"
+66-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:26:13-68
+67            android:exported="false" >
+67-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:27:13-37
+68            <meta-data
+68-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:29:13-31:52
+69                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+69-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:30:17-75
+70                android:value="androidx.startup" />
+70-->[androidx.emoji2:emoji2:1.3.0] /root/.gradle/caches/transforms-4/33a1bbdfd852bafbca8a7da9ae72e115/transformed/emoji2-1.3.0/AndroidManifest.xml:31:17-49
+71            <meta-data
+71-->[androidx.lifecycle:lifecycle-process:2.8.2] /root/.gradle/caches/transforms-4/54a8480d0939128c53318bc42a6b3e1a/transformed/lifecycle-process-2.8.2/AndroidManifest.xml:29:13-31:52
+72                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+72-->[androidx.lifecycle:lifecycle-process:2.8.2] /root/.gradle/caches/transforms-4/54a8480d0939128c53318bc42a6b3e1a/transformed/lifecycle-process-2.8.2/AndroidManifest.xml:30:17-78
+73                android:value="androidx.startup" />
+73-->[androidx.lifecycle:lifecycle-process:2.8.2] /root/.gradle/caches/transforms-4/54a8480d0939128c53318bc42a6b3e1a/transformed/lifecycle-process-2.8.2/AndroidManifest.xml:31:17-49
+74            <meta-data
+74-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:29:13-31:52
+75                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+75-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:30:17-85
+76                android:value="androidx.startup" />
+76-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:31:17-49
+77        </provider>
 78
-79</manifest>
+79        <receiver
+79-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:34:9-52:20
+80            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+80-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:35:13-76
+81            android:directBootAware="false"
+81-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:36:13-44
+82            android:enabled="true"
+82-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:37:13-35
+83            android:exported="true"
+83-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:38:13-36
+84            android:permission="android.permission.DUMP" >
+84-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:39:13-57
+85            <intent-filter>
+85-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:40:13-42:29
+86                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+86-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:17-91
+86-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:25-88
+87            </intent-filter>
+88            <intent-filter>
+88-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:43:13-45:29
+89                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+89-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:17-85
+89-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:25-82
+90            </intent-filter>
+91            <intent-filter>
+91-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:46:13-48:29
+92                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+92-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:17-88
+92-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:25-85
+93            </intent-filter>
+94            <intent-filter>
+94-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:49:13-51:29
+95                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+95-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:17-95
+95-->[androidx.profileinstaller:profileinstaller:1.3.1] /root/.gradle/caches/transforms-4/5d27dfda03da86ffb9d3aedb4bead4b8/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:25-92
+96            </intent-filter>
+97        </receiver>
+98
+99        <activity
+99-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:47:9-53:63
+100            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+100-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:48:13-74
+101            android:clearTaskOnLaunch="true"
+101-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:49:13-45
+102            android:screenOrientation="sensorLandscape"
+102-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:50:13-56
+103            android:stateNotNeeded="true"
+103-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:51:13-42
+104            android:theme="@style/zxing_CaptureTheme"
+104-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:52:13-54
+105            android:windowSoftInputMode="stateAlwaysHidden" />
+105-->[com.journeyapps:zxing-android-embedded:4.3.0] /root/.gradle/caches/transforms-4/ad2cec34512b4ffb37362d3f1e94091f/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:53:13-60
+106    </application>
+107
+108</manifest>

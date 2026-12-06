@@ -228,7 +228,16 @@ class SettingsViewModel : ViewModel() {
         PhoneSetupServer.consume()
         _state.update { state ->
             val base = if (sub.type.equals("m3u", ignoreCase = true)) {
-                state.copy(type = SourceType.M3u, m3uUrls = listOf(sub.m3uUrl))
+                // Every line of the form is a playlist. Only replace the list when the
+                // submission actually carried some — an add-on-only form must not wipe
+                // the playlists that are already configured.
+                val submitted = sub.m3uUrls.ifEmpty {
+                    listOf(sub.m3uUrl).filter { it.isNotBlank() }
+                }
+                state.copy(
+                    type = SourceType.M3u,
+                    m3uUrls = if (submitted.isNotEmpty()) submitted else state.m3uUrls,
+                )
             } else {
                 state.copy(
                     type = SourceType.Xtream,

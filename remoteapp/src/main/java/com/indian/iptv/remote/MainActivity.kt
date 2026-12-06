@@ -27,6 +27,7 @@ import com.indian.iptv.remote.ui.ChannelsScreen
 import com.indian.iptv.remote.ui.ConnectScreen
 import com.indian.iptv.remote.ui.RemoteScreen
 import com.indian.iptv.remote.ui.RemoteTheme
+import com.indian.iptv.remote.ui.TvSettingsScreen
 
 /**
  * Phone remote for the Android TV app.
@@ -43,7 +44,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab { Remote, Channels, Connect }
+private enum class Tab { Remote, Channels, TvSettings, Connect }
 
 @Composable
 private fun RemoteRoot() {
@@ -63,6 +64,7 @@ private fun RemoteRoot() {
             when (tab) {
                 Tab.Remote -> RemoteScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.Channels -> ChannelsScreen(api = api, onConnect = { tab = Tab.Connect })
+                Tab.TvSettings -> TvSettingsScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.Connect -> ConnectScreen(
                     settings = settings,
                     onConnected = { newHost, newToken ->
@@ -85,6 +87,12 @@ private fun RemoteRoot() {
                 onClick = { tab = Tab.Channels },
                 icon = { Icon(Icons.Filled.List, contentDescription = null) },
                 label = { Text("Channels") },
+            )
+            NavigationBarItem(
+                selected = tab == Tab.TvSettings,
+                onClick = { tab = Tab.TvSettings },
+                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                label = { Text("TV settings") },
             )
             NavigationBarItem(
                 selected = tab == Tab.Connect,

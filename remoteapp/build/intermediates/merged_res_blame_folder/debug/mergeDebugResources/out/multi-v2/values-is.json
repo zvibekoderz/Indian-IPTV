@@ -1,7 +1,7 @@
 {
     "logs": [
         {
-            "outputFile": "com.indian.iptv.remote.remoteapp-mergeDebugResources-40:/values-is/values-is.xml",
+            "outputFile": "com.indian.iptv.remote.remoteapp-mergeDebugResources-41:/values-is/values-is.xml",
             "map": [
                 {
                     "source": "/root/.gradle/caches/transforms-4/a9292c4baef52c57291c248e5db0de57/transformed/ui-release/res/values-is/values-is.xml",

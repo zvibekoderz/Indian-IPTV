@@ -29,6 +29,8 @@ object PhoneSetupServer {
         val username: String,
         val password: String,
         val addonUrls: List<String> = emptyList(),
+        /** Every M3U link from the form, one per line. Empty when none were sent. */
+        val m3uUrls: List<String> = emptyList(),
     )
 
     private val _submission = MutableStateFlow<Submission?>(null)
@@ -123,19 +125,18 @@ object PhoneSetupServer {
                     read += n
                 }
                 val fields = parseForm(String(body, 0, read))
+                // The M3U field is a textarea: every line is one playlist, and they
+                // are all kept instead of only the first.
+                val m3uUrls = splitUrls(fields["m3u"])
                 _submission.value = Submission(
                     type = fields["type"].orEmpty().ifBlank { "xtream" },
-                    m3uUrl = fields["m3u"].orEmpty().trim(),
+                    m3uUrl = m3uUrls.firstOrNull().orEmpty(),
+                    m3uUrls = m3uUrls,
                     host = fields["host"].orEmpty().trim(),
                     username = fields["username"].orEmpty().trim(),
                     password = fields["password"].orEmpty(),
                     addonUrls = buildList {
-                        fields["addons"]?.lineSequence()?.forEach { line ->
-                            line.split(',', ';')
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .forEach(::add)
-                        }
+                        addAll(splitUrls(fields["addons"]))
                         listOf("addon", "addon2", "addon3").forEach { key ->
                             fields[key]?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
                         }
@@ -146,6 +147,15 @@ object PhoneSetupServer {
             else -> respond("405 Method Not Allowed", page("<p>Not supported.</p>"))
         }
     }
+
+    /** Splits a textarea of URLs into a clean list (newline, comma or semicolon). */
+    internal fun splitUrls(raw: String?): List<String> = raw.orEmpty()
+        .lineSequence()
+        .flatMap { line -> line.split(',', ';').asSequence() }
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .toList()
 
     internal fun parseForm(body: String): Map<String, String> = body.split('&')
         .mapNotNull { pair ->
@@ -192,7 +202,7 @@ object PhoneSetupServer {
           <label for="host">Host (Xtream)</label><input type="text" id="host" name="host" placeholder="http://provider.example:8080" autocapitalize="off">
           <label for="username">Username</label><input type="text" id="username" name="username" autocapitalize="off">
           <label for="password">Password</label><input type="password" id="password" name="password">
-          <label for="m3u">M3U URL</label><input type="url" id="m3u" name="m3u" placeholder="http://…/playlist.m3u">
+          <label for="m3u">M3U URLs (one per line — all of them are imported)</label><textarea id="m3u" name="m3u" rows="3" placeholder="http://…/playlist.m3u&#10;http://…/another.m3u"></textarea>
           <label for="addons">Add-on manifest URLs (one per line)</label><textarea id="addons" name="addons" rows="3" placeholder="http://192.168.1.5:8080/manifest.json&#10;https://example.com/another/manifest.json"></textarea>
           <button type="submit">Send to TV</button>
         </form>
