@@ -161,43 +161,20 @@ class PlaylistRefreshUseCase(
         return repos
     }
 
-    private suspend fun refresh(force: Boolean, onCatalogueReady: () -> Unit) {
-        val repos = repositories()
-        if (repos.isEmpty()) error("No source configured.")
-        val primary = repos.first()
-
-        // When merging multiple sources, the primary snapshot must always be a full
-        // list. A 304 "not modified" response would otherwise contribute zero channels
-        // while add-ons contribute thousands — replaceAll() would then wipe the M3U/Xtream
-        // catalogue. The default M3U is small, so re-fetching it is cheap.
-        val fetchPrimaryFresh = force || repos.size > 1
-        val etag = if (fetchPrimaryFresh) null else settings.playlistEtag.first()
-        val lastMod = if (fetchPrimaryFresh) null else settings.playlistLastModified.first()
-        val snapshots = repos.map { repo ->
-            if (repo === primary) {
-                repo.fetch(etag, lastMod) { p -> _progress.value = p }
-            } else {
-                // An extra source (add-ons, JioTV-Go) is best-effort: a server that is
-                // offline must not sink the refresh of the main source.
-                runCatching { repo.fetch(null, null) { p -> _progress.value = p } }
-                    .onFailure { Log.w(TAG, "Extra source failed: ${it.message}") }
-                    .getOrDefault(PlaylistSnapshot(channels = emptyList()))
-            }
-        }
-        if (snapshots.all { it.notModified }) {
-            settings.markRefreshSuccess()
-            onCatalogueReady()
-            epgMutex.withLock { runCatching { writeEpg(repos) } }
-            return
-        }
-
+    /**
+     * Merges [snapshots] and writes them to the database.
+     *
+     * Rows belonging to an enabled extra source that this pass did not produce are
+     * kept, so a source that is slow or offline never wipes channels it imported
+     * earlier — and the early write of the main source cannot empty the add-ons.
+     */
+    private suspend fun persistChannels(
+        snapshots: List<PlaylistSnapshot>,
+        repos: List<PlaylistRepository>,
+    ) {
         val t0 = SystemClock.elapsedRealtime()
         val domainChannels = snapshots.flatMap { it.channels }.toMutableList()
         if (repos.size > 1) {
-            // Extra sources are best-effort. A timeout on one of them must not delete the
-            // rows it already imported — merge the stored rows this pass did not produce.
-            // Only sources that are still enabled are preserved, so switching a source off
-            // really removes its channels.
             val preserveAddons = repos.any { it is AddonPlaylistRepository }
             val preserveJio = repos.any { it is JioTvGoPlaylistRepository }
             val existing = runCatching {
@@ -216,7 +193,6 @@ class PlaylistRefreshUseCase(
             .mapIndexed { i, (name, type) ->
                 CategoryEntity(id = name, name = name, sortIndex = i, type = type)
             }
-        val programmes = snapshots.flatMap { it.programmes }
         val t1 = SystemClock.elapsedRealtime()
         Log.i(TAG, "Built ${channels.size} entities + ${categories.size} categories in ${t1 - t0}ms")
 
@@ -224,10 +200,53 @@ class PlaylistRefreshUseCase(
         dao.replaceAll(channels, categories)
         val t2 = SystemClock.elapsedRealtime()
         Log.i(TAG, "replaceAll persisted ${channels.size} rows in ${t2 - t1}ms")
+    }
+
+    private suspend fun refresh(force: Boolean, onCatalogueReady: () -> Unit) {
+        val repos = repositories()
+        if (repos.isEmpty()) error("No source configured.")
+        val primary = repos.first()
+
+        // When merging multiple sources, the primary snapshot must always be a full
+        // list. A 304 "not modified" response would otherwise contribute zero channels
+        // while add-ons contribute thousands — replaceAll() would then wipe the M3U/Xtream
+        // catalogue. The default M3U is small, so re-fetching it is cheap.
+        val fetchPrimaryFresh = force || repos.size > 1
+        val etag = if (fetchPrimaryFresh) null else settings.playlistEtag.first()
+        val lastMod = if (fetchPrimaryFresh) null else settings.playlistLastModified.first()
+
+        // The main source is fetched and persisted FIRST, on its own. Add-on catalogues
+        // can take many minutes (a busy Bridge answers some of them only after several
+        // retries), and writing everything in one go at the end meant a newly added M3U
+        // link appeared to do nothing for the best part of an hour. Now the playlists are
+        // visible as soon as they are downloaded; the add-ons merge in when they finish.
+        val primarySnapshot = primary.fetch(etag, lastMod) { p -> _progress.value = p }
+        val snapshots = mutableListOf(primarySnapshot)
+        if (!primarySnapshot.notModified) {
+            persistChannels(snapshots, repos)
+            onCatalogueChanged()
+        }
+
+        for (repo in repos.drop(1)) {
+            // An extra source (add-ons, JioTV-Go) is best-effort: a server that is
+            // offline must not sink the refresh of the main source.
+            val snapshot = runCatching { repo.fetch(null, null) { p -> _progress.value = p } }
+                .onFailure { Log.w(TAG, "Extra source failed: ${it.message}") }
+                .getOrDefault(PlaylistSnapshot(channels = emptyList()))
+            snapshots += snapshot
+        }
+        if (snapshots.all { it.notModified }) {
+            settings.markRefreshSuccess()
+            onCatalogueReady()
+            epgMutex.withLock { runCatching { writeEpg(repos) } }
+            return
+        }
+
+        val programmes = snapshots.flatMap { it.programmes }
+        persistChannels(snapshots, repos)
 
         // Commit the catalogue + validators now so a crash during the EPG write doesn't
         // force a full re-fetch on next launch.
-        val primarySnapshot = snapshots.first()
         settings.savePlaylistValidators(primarySnapshot.etag, primarySnapshot.lastModified)
         settings.markRefreshSuccess()
         settings.setCatalogueVersion(CATALOGUE_VERSION)
@@ -237,8 +256,7 @@ class PlaylistRefreshUseCase(
         if (programmes.isNotEmpty()) {
             dao.replaceProgrammes(programmes)
             settings.markEpgRefresh()
-            val t3 = SystemClock.elapsedRealtime()
-            Log.i(TAG, "persisted ${programmes.size} EPG programmes in ${t3 - t2}ms")
+            Log.i(TAG, "persisted ${programmes.size} EPG programmes")
         } else {
             // M3U snapshots carry no guide. Populate Now/Next from the bundled tvepg
             // feeds in the same refresh, now that the enriched epgChannelIds are stored.
