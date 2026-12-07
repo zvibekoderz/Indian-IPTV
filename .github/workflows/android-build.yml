@@ -30,8 +30,8 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Build debug APKs (TV + mobile modules)
-        run: ./gradlew :app:assembleDebug :mobileapp:assembleDebug :bridgeautostart:assembleDebug :addonserver:assembleDebug --stacktrace
+      - name: Build debug APKs (TV + mobile + remote modules)
+        run: ./gradlew :app:assembleDebug :mobileapp:assembleDebug :remoteapp:assembleDebug :bridgeautostart:assembleDebug :addonserver:assembleDebug --stacktrace
 
       - name: Upload APK artifacts
         if: always()
@@ -41,6 +41,7 @@ jobs:
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             mobileapp/build/outputs/apk/debug/mobileapp-debug.apk
+            remoteapp/build/outputs/apk/debug/remoteapp-debug.apk
             bridgeautostart/build/outputs/apk/debug/bridgeautostart-debug.apk
             addonserver/build/outputs/apk/debug/addonserver-debug.apk
           if-no-files-found: error
@@ -60,7 +61,7 @@ jobs:
           cache: gradle
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest :mobileapp:testDebugUnitTest :bridgeautostart:testDebugUnitTest :addonserver:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :mobileapp:testDebugUnitTest :remoteapp:testDebugUnitTest :bridgeautostart:testDebugUnitTest :addonserver:testDebugUnitTest --stacktrace
 
       - name: Upload test report
         if: always()
