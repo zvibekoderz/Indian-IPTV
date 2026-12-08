@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +83,18 @@ fun ChannelsScreen(api: RemoteApi?, onConnect: () -> Unit) {
 
     LaunchedEffect(api, query, favouritesOnly) { load() }
 
+    /** Asks the TV to swap a favourite with its neighbour, then reloads the order. */
+    fun move(channel: RemoteChannel, delta: Int) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.moveFavorite(channel.id, delta) }
+                .onSuccess { ok ->
+                    if (ok) load() else message = "The TV couldn't move that favourite."
+                }
+                .onFailure { message = it.message }
+        }
+    }
+
     Scaffold(topBar = { TopAppBar(title = { Text("Channels on your TV") }) }) { padding ->
         if (api == null) {
             Column(Modifier.padding(24.dp)) {
@@ -123,7 +137,7 @@ fun ChannelsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                 CircularProgressIndicator(Modifier.padding(16.dp))
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(channels, key = { it.id }) { channel ->
+                itemsIndexed(channels, key = { _, channel -> channel.id }) { index, channel ->
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -161,6 +175,22 @@ fun ChannelsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                        if (favouritesOnly) {
+                            // Reorder on the TV itself, so the home rail, Manage-channels
+                            // and the player's favourites group all follow.
+                            IconButton(
+                                onClick = { move(channel, -1) },
+                                enabled = index > 0,
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up")
+                            }
+                            IconButton(
+                                onClick = { move(channel, 1) },
+                                enabled = index < channels.lastIndex,
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down")
                             }
                         }
                         IconButton(onClick = {

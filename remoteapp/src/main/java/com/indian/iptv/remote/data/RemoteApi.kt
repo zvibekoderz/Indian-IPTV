@@ -144,6 +144,11 @@ class RemoteApi(host: String, private val token: String) {
         post("remote/favorite", JSONObject().put("id", id).put("favorite", favorite))
             .optBoolean("ok")
 
+    /** Moves a favourite up (-1) or down (+1) in the TV's favourites order. */
+    suspend fun moveFavorite(id: String, delta: Int): Boolean =
+        post("remote/favorites/move", JSONObject().put("id", id).put("delta", delta))
+            .optBoolean("ok")
+
     suspend fun volume(direction: String): Boolean =
         post("remote/volume", JSONObject().put("direction", direction)).optBoolean("ok")
 

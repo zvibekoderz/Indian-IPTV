@@ -122,6 +122,7 @@ class RemoteControlServer(
                 method == "POST" && path == "remote/key" -> keyJson(json)
                 method == "POST" && path == "remote/play" -> playJson(json)
                 method == "POST" && path == "remote/favorite" -> favoriteJson(dao, app, json)
+                method == "POST" && path == "remote/favorites/move" -> moveFavoriteJson(dao, app, json)
                 method == "POST" && path == "remote/volume" -> volumeJson(json)
                 method == "POST" && path == "remote/home" -> {
                     RemoteControl.goHome()
@@ -298,6 +299,31 @@ class RemoteControlServer(
             if (favorite) dao.addFavorite(profileId, id) else dao.removeFavorite(profileId, id)
         }
         return JSONObject().put("ok", true).put("id", id).put("favorite", favorite)
+    }
+
+    /**
+     * Moves a favourite up (delta -1) or down (delta +1) within its own list.
+     *
+     * The heavy lifting is the same `moveFavorite` the TV's Manage-channels screen
+     * uses, so the order is identical everywhere: home rail, Manage-channels and
+     * the in-player favourites group.
+     */
+    private suspend fun moveFavoriteJson(dao: ChannelDao, app: IptvApp, json: JSONObject): JSONObject {
+        val id = json.optString("id").trim()
+        if (id.isEmpty()) return JSONObject().put("ok", false).put("error", "missing id")
+        val delta = json.optInt("delta", 0).coerceIn(-1, 1)
+        if (delta == 0) return JSONObject().put("ok", false).put("error", "delta must be -1 or 1")
+        val profileId = app.activeProfileId.value
+        withContext(Dispatchers.IO) { dao.moveFavorite(profileId, id, delta) }
+        // Return the new order so the phone can repaint without a second request.
+        val ordered = withContext(Dispatchers.IO) {
+            dao.observeFavoriteChannels(profileId, "TV").first().map { it.toDomain() }
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("id", id)
+            .put("delta", delta)
+            .put("order", JSONArray(ordered.map { it.id }))
     }
 
     private fun volumeJson(json: JSONObject): JSONObject {
