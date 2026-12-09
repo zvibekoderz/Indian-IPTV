@@ -5,18 +5,23 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
+/** The ClearKeys and the cookie a mirror publishes for one stream URL. */
+data class StreamCredentials(
+    val clearKeys: Map<String, String> = emptyMap(),
+    val cookie: String? = null,
+)
+
 /**
- * ClearKeys for the channels imported from a workers.dev mirror, keyed by their
- * stream URL.
+ * Credentials for channels imported from a workers.dev mirror.
  *
- * The channel rows in Room deliberately stay free of DRM details, so no schema
- * migration is needed: the importer writes the keys here and the player reads
- * them back when it builds the media item. Persisted in internal storage so the
- * channels keep playing offline-after-a-refresh, and never written to logcat.
+ * Room has no `headers` column, so a channel's cookie would otherwise be lost on
+ * the way from the importer to the player. Keeping it here means no schema
+ * migration, and the cookie can be replaced with a fresh one when the mirror's
+ * signature expires. Never written to logcat.
  */
 object StreamKeyStore {
 
-    private val keys = ConcurrentHashMap<String, Map<String, String>>()
+    private val credentials = ConcurrentHashMap<String, StreamCredentials>()
     @Volatile private var file: File? = null
 
     fun init(context: Context) {
@@ -29,23 +34,36 @@ object StreamKeyStore {
             json.keys().forEach { url ->
                 val entry = json.optJSONObject(url) ?: return@forEach
                 val map = mutableMapOf<String, String>()
-                entry.keys().forEach { kid -> map[kid] = entry.optString(kid) }
-                if (map.isNotEmpty()) keys[url] = map
+                entry.optJSONObject("keys")?.let { keys ->
+                    keys.keys().forEach { kid -> map[kid] = keys.optString(kid) }
+                }
+                credentials[url] = StreamCredentials(
+                    clearKeys = map,
+                    cookie = entry.optString("cookie").takeIf { it.isNotBlank() },
+                )
             }
         }
     }
 
-    fun put(url: String, clearKeys: Map<String, String>) {
-        if (clearKeys.isEmpty()) return
-        keys[url] = clearKeys
+    /** Stores a whole import's credentials with a single write. */
+    fun putAll(entries: Map<String, StreamCredentials>) {
+        entries.forEach { (url, value) -> credentials[url] = value }
+        flush()
+    }
+
+    fun put(url: String, value: StreamCredentials) {
+        credentials[url] = value
         flush()
     }
 
     /** The ClearKeys for [url], or null when the stream is clear. */
-    fun keysFor(url: String): Map<String, String>? = keys[url]
+    fun keysFor(url: String): Map<String, String>? = credentials[url]?.clearKeys
+
+    /** The cookie the mirror requires for [url], if it published one. */
+    fun cookieFor(url: String): String? = credentials[url]?.cookie
 
     fun clear() {
-        keys.clear()
+        credentials.clear()
         flush()
     }
 
@@ -53,7 +71,12 @@ object StreamKeyStore {
         val target = file ?: return
         runCatching {
             val json = JSONObject()
-            keys.forEach { (url, map) -> json.put(url, JSONObject(map as Map<*, *>)) }
+            credentials.forEach { (url, value) ->
+                json.put(url, JSONObject()
+                    .put("keys", JSONObject(value.clearKeys as Map<*, *>))
+                    .put("cookie", value.cookie),
+                )
+            }
             target.writeText(json.toString())
         }
     }

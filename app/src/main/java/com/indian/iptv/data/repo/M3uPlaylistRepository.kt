@@ -83,13 +83,18 @@ class M3uPlaylistRepository(
                                 val channels = if (com.indian.iptv.data.streamx.StreamX.looksLike(text)) {
                                     // A workers.dev mirror serves JSON, not M3U. Its
                                     // ClearKeys are kept next to the stream URLs so the
-                                    // player can decrypt the DASH entries.
-                                    com.indian.iptv.data.streamx.StreamX.parse(text).map { entry ->
-                                        com.indian.iptv.data.streamx.StreamKeyStore.put(
-                                            entry.url, entry.clearKeys,
-                                        )
-                                        entry.toDomain()
-                                    }
+                                    // player can decrypt the DASH entries — written in one
+                                    // batch, not once per channel.
+                                    val entries = com.indian.iptv.data.streamx.StreamX.parse(text)
+                                    com.indian.iptv.data.streamx.StreamKeyStore.putAll(
+                                        entries.associate {
+                                            it.url to com.indian.iptv.data.streamx.StreamCredentials(
+                                                clearKeys = it.clearKeys,
+                                                cookie = it.cookie,
+                                            )
+                                        },
+                                    )
+                                    entries.map { it.toDomain() }
                                 } else {
                                     // The playlist URL is the base for relative stream
                                     // entries (/render.m3u8?auth=…, segments/001.ts).

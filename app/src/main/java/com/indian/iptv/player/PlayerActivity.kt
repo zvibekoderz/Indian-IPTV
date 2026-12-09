@@ -163,6 +163,9 @@ class PlayerActivity : ComponentActivity() {
      */
     private var addonResolveCount = 0
 
+    /** How often an expired mirror cookie may be refreshed for the current channel. */
+    private var streamxRefreshCount = 0
+
     private var channelsLoaded = false
     private var pendingResumeMs = 0L
     private var loadJob: Job? = null
@@ -622,6 +625,41 @@ class PlayerActivity : ComponentActivity() {
                 // Surface the actual HTTP status when the server rejected the stream —
                 // "BAD_HTTP_STATUS" alone doesn't say whether it was a 403 (headers/expired
                 // link) or a 404/5xx (dead URL / provider issue).
+                // A workers.dev mirror signs its streams with a short-lived cookie, so a
+                // 403 usually means "the signature expired", not "the channel is gone".
+                // Re-read the mirror once for a fresh signature instead of giving up.
+                if (channel?.id?.startsWith("streamx:") == true &&
+                    (httpStatus == 401 || httpStatus == 403) &&
+                    streamxRefreshCount < MAX_STREAMX_REFRESH
+                ) {
+                    streamxRefreshCount++
+                    val failedChannel = channel
+                    val indexAtFailure = currentIndex
+                    IptvApp.get().appScope.launch {
+                        val refreshed = com.indian.iptv.data.streamx.StreamXRefresher.refresh(
+                            failedChannel.id,
+                            failedChannel.streamUrl.orEmpty(),
+                            IptvApp.get().settings.m3uUrls.first(),
+                        )
+                        withContext(Dispatchers.Main) {
+                            if (channels.getOrNull(indexAtFailure)?.id != failedChannel.id) {
+                                return@withContext
+                            }
+                            if (refreshed) {
+                                errorOverlay = null
+                                playChannel(indexAtFailure)
+                            } else {
+                                errorOverlay = ErrorState(
+                                    channelName = failedChannel.name,
+                                    message = "The mirror rejected the request (HTTP $httpStatus). " +
+                                        "Try refreshing the playlist.",
+                                    canSkip = channels.size > 1,
+                                )
+                            }
+                        }
+                    }
+                    return
+                }
                 // An add-on channel can pass the reachability probe yet die during
                 // real playback when its signed CDN token expires. Blacklist that URL
                 // so it is never reused, then fall back to the next best probed link.
@@ -885,6 +923,7 @@ class PlayerActivity : ComponentActivity() {
         // channel must not consume the budget for this new stream.
         autoRetryCount = 0
         addonResolveCount = 0
+        streamxRefreshCount = 0
         autoRetryJob?.cancel()
         // Reset the next-episode overlay state so a fresh episode starts the countdown
         // from scratch — without this, a user who dismissed the overlay on episode 3
@@ -904,6 +943,13 @@ class PlayerActivity : ComponentActivity() {
             buildMap {
                 // Add-on streams may require Origin/Cookie/Authorization etc.
                 channel.headers.forEach { (name, value) -> put(name, value) }
+                // A workers.dev mirror's cookie lives in StreamKeyStore because Room
+                // has no headers column; it must reach every playlist/segment/key request.
+                if (keys.none { it.equals("Cookie", ignoreCase = true) }) {
+                    com.indian.iptv.data.streamx.StreamKeyStore.cookieFor(url)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { put("Cookie", it) }
+                }
                 if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
                     channel.userAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
                 }
@@ -1891,6 +1937,9 @@ class PlayerActivity : ComponentActivity() {
         private const val MAX_AUTO_RETRY = 1
         /** How often a failed add-on stream may trigger a fresh lookup at the add-on. */
         private const val MAX_ADDON_RESOLVE_RETRIES = 1
+
+        /** One cookie refresh per channel is enough; a second 403 means a real refusal. */
+        private const val MAX_STREAMX_REFRESH = 1
         private const val AUTO_RETRY_DELAY_MS = 1_500L
         /** Remaining-playback threshold that triggers the "Next episode"-overlay. */
         const val NEXT_EPISODE_WINDOW_MS: Long = 15_000L
