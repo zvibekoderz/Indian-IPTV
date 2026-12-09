@@ -1,6 +1,7 @@
 package com.indian.iptv.mobile.data
 
 import android.content.Context
+import com.indian.iptv.mobile.data.StreamX.toChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -26,6 +27,8 @@ class PlaylistFetcher(context: Context) {
     init {
         // Bundled name -> tvepg id/logo map; applied to cached playlists too.
         TvepgCatalogue.load(context)
+        // ClearKeys and cookies for workers.dev mirrors.
+        StreamKeyStore.init(context)
     }
 
     private val client = OkHttpClient.Builder()
@@ -56,6 +59,17 @@ class PlaylistFetcher(context: Context) {
         for (f in fetched) {
             val text = f.text
             when {
+                text != null && StreamX.looksLike(text) -> {
+                    // A workers.dev mirror serves JSON, not M3U. Its ClearKeys and
+                    // cookies are stored in one batch so DASH entries can be decrypted.
+                    val entries = StreamX.parse(text)
+                    StreamKeyStore.putAll(
+                        entries.associate {
+                            it.url to StreamCredentials(clearKeys = it.clearKeys, cookie = it.cookie)
+                        },
+                    )
+                    channels += entries.map { it.toChannel() }
+                }
                 text != null -> channels += M3uParser.parse(text).map(TvepgCatalogue::enrich)
                 f.failure != null -> failures += "${f.url}: ${f.failure}"
             }

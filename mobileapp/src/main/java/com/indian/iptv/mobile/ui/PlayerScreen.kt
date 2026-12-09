@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +67,7 @@ import com.indian.iptv.mobile.data.Epg
 import com.indian.iptv.mobile.data.PlaylistFetcher
 import com.indian.iptv.mobile.data.Settings
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -187,7 +189,18 @@ fun PlayerScreen(
         }
     }
 
-    val player = remember(channel.url, channel.headers) {
+    // Bumped after an expired mirror cookie is replaced, so the player is rebuilt
+    // with the fresh signature instead of the one that was just refused.
+    var cookieRefreshKey by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val effectiveHeaders = remember(channel.headers, cookieRefreshKey) {
+        buildMap {
+            putAll(channel.headers)
+            com.indian.iptv.mobile.data.StreamKeyStore.cookieFor(channel.url)?.let { put("Cookie", it) }
+        }
+    }
+
+    val player = remember(channel.url, effectiveHeaders) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
@@ -196,7 +209,7 @@ fun PlayerScreen(
                 buildMap {
                     // Add-on streams can require Origin/Cookie/Authorization and other
                     // headers in addition to User-Agent/Referer. Forward all of them.
-                    channel.headers.forEach { (name, value) -> put(name, value) }
+                    effectiveHeaders.forEach { (name, value) -> put(name, value) }
                     if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
                         put(
                             "User-Agent",
@@ -213,8 +226,44 @@ fun PlayerScreen(
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 60_000, 2_000, 5_000)
             .build()
+        // ClearKey DRM for mirrors that publish their own keys. Anything without keys
+        // keeps the ordinary license-server-over-HTTP behaviour.
+        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
+            .setDrmSessionManagerProvider { mediaItem ->
+                val uri = mediaItem.localConfiguration?.uri?.toString()
+                val clearKeys = uri?.let { com.indian.iptv.mobile.data.StreamKeyStore.keysFor(it) }
+                val callback: androidx.media3.exoplayer.drm.MediaDrmCallback =
+                    if (clearKeys.isNullOrEmpty()) {
+                        androidx.media3.exoplayer.drm.HttpMediaDrmCallback("", httpFactory)
+                    } else {
+                        object : androidx.media3.exoplayer.drm.MediaDrmCallback {
+                            override fun executeProvisionRequest(
+                                uuid: java.util.UUID,
+                                request: androidx.media3.exoplayer.drm.ExoMediaDrm.ProvisionRequest,
+                            ): ByteArray = ByteArray(0)
 
-        ExoPlayer.Builder(context, DefaultMediaSourceFactory(httpFactory))
+                            override fun executeKeyRequest(
+                                uuid: java.util.UUID,
+                                request: androidx.media3.exoplayer.drm.ExoMediaDrm.KeyRequest,
+                            ): ByteArray =
+                                com.indian.iptv.mobile.data.StreamX.licenseJson(clearKeys)
+                                    .toByteArray(Charsets.UTF_8)
+                        }
+                    }
+                val scheme = if (clearKeys.isNullOrEmpty()) {
+                    mediaItem.localConfiguration?.drmConfiguration?.scheme
+                        ?: androidx.media3.common.C.WIDEVINE_UUID
+                } else {
+                    androidx.media3.common.C.CLEARKEY_UUID
+                }
+                androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(scheme) { uuid ->
+                        androidx.media3.exoplayer.drm.FrameworkMediaDrm.newInstance(uuid)
+                    }
+                    .build(callback)
+            }
+
+        ExoPlayer.Builder(context, mediaSourceFactory)
             .setLoadControl(loadControl)
             .build()
     }
@@ -252,6 +301,23 @@ fun PlayerScreen(
                 val httpStatus = generateSequence(error.cause) { it.cause }
                     .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
                     .firstOrNull()?.responseCode
+                // A workers.dev mirror's cookie expires after a few hours. Replace it
+                // once from the mirror and retry before declaring the link dead.
+                val isMirror = channel.category?.startsWith("StreamX") == true
+                if (isMirror && (httpStatus == 401 || httpStatus == 403) && cookieRefreshKey == 0) {
+                    scope.launch {
+                        val refreshed = com.indian.iptv.mobile.data.StreamXRefresher.refresh(
+                            channel.url, settings.m3uUrls,
+                        )
+                        if (refreshed) {
+                            errorMessage = null
+                            cookieRefreshKey = 1
+                        } else {
+                            onPlaybackErrorCurrent.value.invoke(channel.url)
+                        }
+                    }
+                    return
+                }
                 errorMessage = httpStatus?.let { "HTTP $it · ${error.errorCodeName.removePrefix("ERROR_")}" }
                     ?: error.errorCodeName.removePrefix("ERROR_")
                 // A definitive 4xx/5xx means this exact link is dead. Tell the
@@ -263,14 +329,14 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(channel.url, channel.headers) {
+    LaunchedEffect(channel.url, effectiveHeaders) {
         player.addListener(listener)
         player.setMediaItem(MediaItem.fromUri(channel.url))
         player.prepare()
         player.playWhenReady = true
     }
 
-    DisposableEffect(channel.url, channel.headers) {
+    DisposableEffect(channel.url, effectiveHeaders) {
         onDispose {
             player.removeListener(listener)
             player.release()
