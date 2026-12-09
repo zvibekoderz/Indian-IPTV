@@ -29,8 +29,8 @@ android {
         // The Add-ons rework was based on 35a36a2, which carried version code 10 while
         // 0.9.0 (code 12) was already on the TV. Keep the code above it so the new
         // build installs as an upgrade instead of being refused as a downgrade.
-        versionCode = 18
-        versionName = "0.11.2"
+        versionCode = 19
+        versionName = "0.12.0"
 
         buildConfigField("String", "TMDB_BEARER_TOKEN", "\"$tmdbBearerToken\"")
     }

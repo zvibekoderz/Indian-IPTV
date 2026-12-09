@@ -463,7 +463,44 @@ class PlayerActivity : ComponentActivity() {
             .addInterceptor(headerInterceptor)
             .build()
         val dataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(streamClient))
+        // ClearKey DRM for mirrors that publish their own keys (workers.dev lists).
+        // The provider only uses those keys when the stream actually has some;
+        // everything else keeps the default license-server-over-HTTP behaviour.
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+            .setDrmSessionManagerProvider { mediaItem ->
+                val uri = mediaItem.localConfiguration?.uri?.toString()
+                val clearKeys = uri?.let { com.indian.iptv.data.streamx.StreamKeyStore.keysFor(it) }
+                val callback: androidx.media3.exoplayer.drm.MediaDrmCallback =
+                    if (clearKeys.isNullOrEmpty()) {
+                        androidx.media3.exoplayer.drm.HttpMediaDrmCallback("", dataSourceFactory)
+                    } else {
+                        object : androidx.media3.exoplayer.drm.MediaDrmCallback {
+                            override fun executeProvisionRequest(
+                                uuid: java.util.UUID,
+                                request: androidx.media3.exoplayer.drm.ExoMediaDrm.ProvisionRequest,
+                            ): ByteArray = ByteArray(0)
+
+                            override fun executeKeyRequest(
+                                uuid: java.util.UUID,
+                                request: androidx.media3.exoplayer.drm.ExoMediaDrm.KeyRequest,
+                            ): ByteArray =
+                                // The mirror publishes kid:key as hex; ExoPlayer wants the
+                                // standard ClearKey response with base64url values.
+                                com.indian.iptv.data.streamx.StreamX.licenseJson(clearKeys)
+                                    .toByteArray(Charsets.UTF_8)
+                        }
+                    }
+                val scheme = if (clearKeys.isNullOrEmpty()) {
+                    mediaItem.localConfiguration?.drmConfiguration?.scheme ?: C.WIDEVINE_UUID
+                } else {
+                    C.CLEARKEY_UUID
+                }
+                androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(scheme) { uuid ->
+                        androidx.media3.exoplayer.drm.FrameworkMediaDrm.newInstance(uuid)
+                    }
+                    .build(callback)
+            }
         val p = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)

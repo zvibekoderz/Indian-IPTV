@@ -152,6 +152,8 @@ class IptvApp : Application(), ImageLoaderFactory {
         BridgeTvCache.init(this)
         // Cache of probed add-on streams (best + instant playback fallbacks).
         AddonStreamCache.init(this)
+        // ClearKeys for channels imported from a workers.dev mirror.
+        com.indian.iptv.data.streamx.StreamKeyStore.init(this)
         // Cache of add-on catalogue listings, so the Add-ons tab opens instantly.
         AddonCatalogCache.init(this)
         // Bundled mitthu786/tvepg name -> id/logo map used to enrich M3U channels.

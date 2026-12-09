@@ -6,6 +6,7 @@ import com.indian.iptv.data.Channel
 import com.indian.iptv.data.db.ProgrammeEntity
 import com.indian.iptv.data.epg.TvepgEpg
 import com.indian.iptv.data.m3u.M3uParser
+import com.indian.iptv.data.streamx.StreamX.toDomain
 import com.indian.iptv.data.tvepg.TvepgCatalogue
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -78,11 +79,23 @@ class M3uPlaylistRepository(
                             } else {
                                 successCount++
                                 anyChanged = true
-                                val channels = body.charStream().buffered()
+                                val text = body.charStream().buffered().use { it.readText() }
+                                val channels = if (com.indian.iptv.data.streamx.StreamX.looksLike(text)) {
+                                    // A workers.dev mirror serves JSON, not M3U. Its
+                                    // ClearKeys are kept next to the stream URLs so the
+                                    // player can decrypt the DASH entries.
+                                    com.indian.iptv.data.streamx.StreamX.parse(text).map { entry ->
+                                        com.indian.iptv.data.streamx.StreamKeyStore.put(
+                                            entry.url, entry.clearKeys,
+                                        )
+                                        entry.toDomain()
+                                    }
+                                } else {
                                     // The playlist URL is the base for relative stream
                                     // entries (/render.m3u8?auth=…, segments/001.ts).
-                                    .useLines { M3uParser.parse(it, baseUrl = url) }
-                                    .map(TvepgCatalogue::enrich)
+                                    M3uParser.parse(text.lineSequence(), baseUrl = url)
+                                        .map(TvepgCatalogue::enrich)
+                                }
                                 mergeInto(merged, channels, index)
                                 onProgress(ImportProgress(ImportProgress.Stage.Live, merged.size))
                                 newEtags += response.header("ETag").orEmpty()
