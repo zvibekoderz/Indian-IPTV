@@ -20,8 +20,8 @@ android {
         // Android 9 (API 28) floor, per project requirement.
         minSdk = 28
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.13.0"
+        versionCode = 21
+        versionName = "1.13.1"
     }
 
     signingConfigs {
@@ -74,9 +74,13 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
 
-    // Media3 player with HLS support (most IPTV streams are HLS).
+    // Media3 player with HLS and DASH support. DASH is required for the
+    // workers.dev mirrors, whose channels are mostly .mpd with ClearKey DRM;
+    // without this artifact ExoPlayer crashes with ClassNotFoundException:
+    // androidx.media3.exoplayer.dash.DashMediaSource$Factory.
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
