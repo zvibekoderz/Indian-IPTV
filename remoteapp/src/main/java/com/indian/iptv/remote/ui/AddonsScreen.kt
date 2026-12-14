@@ -35,8 +35,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.indian.iptv.remote.data.AddonResult
 import com.indian.iptv.remote.data.RemoteApi
-import com.indian.iptv.remote.data.RemoteChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
 fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<RemoteChannel>>(emptyList()) }
+    var results by remember { mutableStateOf<List<AddonResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var addonSummary by remember { mutableStateOf<String?>(null) }
@@ -131,7 +131,14 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                             .clickable {
                                 playingId = channel.id
                                 scope.launch {
-                                    runCatching { api.play(channel.id, channel.name) }
+                                    runCatching {
+                                        api.addonPlay(
+                                            channel.type,
+                                            channel.id,
+                                            channel.addonBase,
+                                            channel.name,
+                                        )
+                                    }
                                         .onSuccess { playingId = null }
                                         .onFailure {
                                             playingId = null
@@ -142,9 +149,9 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (channel.logo != null) {
+                        if (channel.poster != null) {
                             AsyncImage(
-                                model = channel.logo,
+                                model = channel.poster,
                                 contentDescription = channel.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

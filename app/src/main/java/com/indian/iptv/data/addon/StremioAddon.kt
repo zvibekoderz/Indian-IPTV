@@ -66,6 +66,9 @@ class StremioAddon private constructor(private val root: String) {
 
     class AddonException(message: String) : Exception(message)
 
+    /** The add-on's root URL, without the trailing slash. */
+    val baseUrl: String get() = root
+
     suspend fun manifest(): Manifest = parseManifest(getJson("$root/manifest.json"))
 
     suspend fun catalog(type: String, id: String, search: String? = null): List<Meta> {

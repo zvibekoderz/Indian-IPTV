@@ -19,6 +19,16 @@ data class RemoteChannel(
     val isHd: Boolean,
 )
 
+/** One add-on search result, including the add-on it came from. */
+data class AddonResult(
+    val type: String,
+    val id: String,
+    val name: String,
+    val poster: String?,
+    val group: String?,
+    val addonBase: String,
+)
+
 /** What the TV is playing right now. */
 data class NowPlaying(
     val id: String?,
@@ -144,7 +154,7 @@ class RemoteApi(host: String, private val token: String) {
     }
 
     /** Searches every add-on channel the TV has imported. */
-    suspend fun addonSearch(query: String, limit: Int = 40): List<RemoteChannel> {
+    suspend fun addonSearch(query: String, limit: Int = 40): List<AddonResult> {
         val json = get(
             "remote/addons/search",
             mapOf("q" to query, "limit" to limit.toString()),
@@ -152,15 +162,31 @@ class RemoteApi(host: String, private val token: String) {
         val array = json.optJSONArray("channels") ?: return emptyList()
         return (0 until array.length()).mapNotNull { i ->
             val obj = array.optJSONObject(i) ?: return@mapNotNull null
-            RemoteChannel(
+            AddonResult(
+                type = obj.optString("type").ifBlank { "tv" },
                 id = obj.optString("id"),
                 name = obj.optString("name"),
-                logo = obj.optString("logo").takeIf { it.startsWith("http", true) },
+                poster = obj.optString("logo").takeIf { it.startsWith("http", true) },
                 group = obj.optString("group").takeIf { it.isNotBlank() && it != "null" },
-                number = null,
-                isHd = false,
+                addonBase = obj.optString("addon"),
             )
         }
+    }
+
+    /** Plays an add-on title on the TV, resolving its stream there. */
+    suspend fun addonPlay(type: String, id: String, addonBase: String, name: String): Boolean {
+        val response = post(
+            "remote/addons/play",
+            JSONObject()
+                .put("type", type)
+                .put("id", id)
+                .put("addon", addonBase)
+                .put("name", name),
+        )
+        if (!response.optBoolean("ok")) {
+            throw RemoteException(response.optString("error").ifBlank { "Couldn't play that title" })
+        }
+        return true
     }
 
     /** Applies a partial settings update; returns the TV's acknowledgement. */

@@ -100,6 +100,37 @@ object RemoteControl {
         .put("logo", channelLogo)
         .put("state", playbackState)
 
+    /**
+     * Starts playback of a title that is not necessarily in the TV's database.
+     *
+     * Add-on search results are often only known to the add-on, so the player is
+     * given an ad-hoc entry (id, resolved URL, name) instead of a database id.
+     */
+    fun playAdhoc(id: String, url: String, name: String, headers: Map<String, String>): Boolean {
+        val target = activity ?: return false
+        target.runOnUiThread {
+            runCatching {
+                val intent = android.content.Intent(target, PlayerActivity::class.java)
+                    .putExtra(PlayerActivity.EXTRA_CHANNEL_ID, id)
+                    .putExtra(PlayerActivity.EXTRA_ADHOC_IDS, arrayOf(id))
+                    .putExtra(PlayerActivity.EXTRA_ADHOC_URLS, arrayOf(url))
+                    .putExtra(PlayerActivity.EXTRA_ADHOC_NAMES, arrayOf(name))
+                    .putExtra(PlayerActivity.EXTRA_ADHOC_TYPE, "TV")
+                    .putExtra(
+                        PlayerActivity.EXTRA_ADHOC_HEADER_NAMES,
+                        headers.keys.toTypedArray(),
+                    )
+                    .putExtra(
+                        PlayerActivity.EXTRA_ADHOC_HEADER_VALUES,
+                        headers.values.toTypedArray(),
+                    )
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                target.startActivity(intent)
+            }
+        }
+        return true
+    }
+
     /** This TV's address on the local network, for the Settings screen. */
     fun lanAddress(): String? = runCatching {
         java.net.NetworkInterface.getNetworkInterfaces().toList()

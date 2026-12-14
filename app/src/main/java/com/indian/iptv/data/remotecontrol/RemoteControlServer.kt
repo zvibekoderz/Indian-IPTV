@@ -120,6 +120,7 @@ class RemoteControlServer(
                 method == "GET" && path == "remote/addons" -> addonsJson(app)
                 method == "GET" && path == "remote/addons/search" ->
                     addonSearchJson(dao, query["q"].orEmpty(), query["limit"]?.toIntOrNull() ?: 40)
+                method == "POST" && path == "remote/addons/play" -> addonPlayJson(json)
                 method == "GET" && path == "remote/settings" -> settingsJson(app)
                 method == "POST" && path == "remote/settings" -> updateSettingsJson(app, json)
                 method == "POST" && path == "remote/key" -> keyJson(json)
@@ -298,22 +299,78 @@ class RemoteControlServer(
      */
     private suspend fun addonSearchJson(dao: ChannelDao, query: String, limit: Int): JSONObject {
         val trimmed = query.trim()
+        val app = IptvApp.get()
+        // Local hits: the add-on channels already imported into Room.
         val rows = withContext(Dispatchers.IO) {
             dao.searchAddonChannels(trimmed, limit.coerceIn(1, 100)).first()
         }
+        // Server-side hits: the add-ons' full catalogues via the Stremio ?search= extra,
+        // which is what makes a search find titles that were never imported.
+        val remote = if (trimmed.isEmpty()) {
+            emptyList()
+        } else {
+            runCatching {
+                AddonSearch.search(app.settings.addonUrls.first(), trimmed, limit.coerceIn(1, 100))
+            }.getOrDefault(emptyList())
+        }
+        val seen = HashSet<String>()
         val array = JSONArray()
-        rows.forEach { entity ->
-            val channel = entity.toDomain()
+        fun add(id: String, type: String, name: String, poster: String?, group: String?, addon: String) {
+            if (!seen.add("$type|$id")) return
             array.put(JSONObject()
-                .put("id", channel.id)
-                .put("name", channel.name)
-                .put("logo", channel.logoUrl)
-                .put("group", channel.groupTitle)
-                .put("type", channel.type.name)
-                .put("hasStream", channel.streamUrl != null),
+                .put("id", id)
+                .put("name", name)
+                .put("logo", poster)
+                .put("group", group)
+                .put("type", type)
+                .put("addon", addon),
             )
         }
-        return JSONObject().put("query", trimmed).put("count", rows.size).put("channels", array)
+        remote.forEach { add(it.id, it.type, it.name, it.poster, it.group, it.addonBase) }
+        rows.forEach { entity ->
+            val channel = entity.toDomain()
+            add(channel.id, channel.type.name, channel.name, channel.logoUrl, channel.groupTitle, "")
+        }
+        return JSONObject()
+            .put("query", trimmed)
+            .put("count", array.length())
+            .put("local", rows.size)
+            .put("remote", remote.size)
+            .put("channels", array)
+    }
+
+    /**
+     * Plays an add-on title by resolving its stream on the fly.
+     *
+     * A search result is often not in the TV's database at all, so the normal
+     * play-by-id path would open the wrong channel. The stream is resolved here
+     * and the player is started with an ad-hoc entry instead.
+     */
+    private suspend fun addonPlayJson(json: JSONObject): JSONObject {
+        val app = IptvApp.get()
+        val rawId = json.optString("id").trim()
+        val type = json.optString("type").ifBlank { "tv" }
+        val name = json.optString("name").ifBlank { rawId }
+        val addonBase = json.optString("addon")
+        if (rawId.isEmpty()) return JSONObject().put("ok", false).put("error", "missing id")
+        // A database id looks like addon:0:TV:cnc:…; the stream endpoint wants the
+        // bare meta id after the last type prefix.
+        val metaId = rawId.replace(Regex("^addon:\\d+:[A-Za-z]+:"), "")
+        val stream = AddonSearch.resolvePlayable(
+            addonBase,
+            type,
+            metaId,
+            app.settings.addonUrls.first(),
+        ) ?: return JSONObject()
+            .put("ok", false)
+            .put("error", "No playable stream for this title")
+        val ok = RemoteControl.playAdhoc(
+            id = rawId,
+            url = stream.url,
+            name = name,
+            headers = stream.headers,
+        )
+        return JSONObject().put("ok", ok).put("id", rawId).put("name", name)
     }
 
     private fun keyJson(json: JSONObject): JSONObject {
