@@ -106,7 +106,13 @@ object RemoteControl {
      * Add-on search results are often only known to the add-on, so the player is
      * given an ad-hoc entry (id, resolved URL, name) instead of a database id.
      */
-    fun playAdhoc(id: String, url: String, name: String, headers: Map<String, String>): Boolean {
+    fun playAdhoc(
+        id: String,
+        url: String,
+        name: String,
+        headers: Map<String, String>,
+        contentType: String = "TV",
+    ): Boolean {
         val target = activity ?: return false
         target.runOnUiThread {
             runCatching {
@@ -115,7 +121,7 @@ object RemoteControl {
                     .putExtra(PlayerActivity.EXTRA_ADHOC_IDS, arrayOf(id))
                     .putExtra(PlayerActivity.EXTRA_ADHOC_URLS, arrayOf(url))
                     .putExtra(PlayerActivity.EXTRA_ADHOC_NAMES, arrayOf(name))
-                    .putExtra(PlayerActivity.EXTRA_ADHOC_TYPE, "TV")
+                    .putExtra(PlayerActivity.EXTRA_ADHOC_TYPE, contentType)
                     .putExtra(
                         PlayerActivity.EXTRA_ADHOC_HEADER_NAMES,
                         headers.keys.toTypedArray(),

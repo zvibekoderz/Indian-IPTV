@@ -369,6 +369,13 @@ class RemoteControlServer(
             url = stream.url,
             name = name,
             headers = stream.headers,
+            // Films, series and anime are VOD, not live TV: the player shows its
+            // progress and continue-watching behaviour for them.
+            contentType = when (type.lowercase()) {
+                "movie", "other" -> "MOVIE"
+                "series" -> "SERIES"
+                else -> "TV"
+            },
         )
         return JSONObject().put("ok", ok).put("id", rawId).put("name", name)
     }

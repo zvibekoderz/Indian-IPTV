@@ -32,8 +32,13 @@ object AddonSearch {
 
     private val manifests = ConcurrentHashMap<String, CachedManifest>()
     private const val MANIFEST_TTL_MS = 5 * 60_000L
-    /** A handful of searchable catalogues per add-on is enough and stays responsive. */
-    private const val MAX_CATALOGUES_PER_ADDON = 6
+    /**
+     * Both kinds are searched, not just live TV: an add-on keeps films, series and
+     * anime in its non-TV catalogues, and a search for one of those must not be
+     * silently limited to channels.
+     */
+    private const val MAX_TV_CATALOGUES = 4
+    private const val MAX_OTHER_CATALOGUES = 6
 
     private suspend fun manifest(addon: StremioAddon): StremioAddon.Manifest? {
         val now = System.currentTimeMillis()
@@ -52,12 +57,14 @@ object AddonSearch {
                 addonUrls.mapNotNull { StremioAddon.create(it) }.map { addon ->
                     async {
                         val manifest = manifest(addon) ?: return@async emptyList()
-                        // TV catalogues first: the remote is mostly used for live channels,
-                        // and it keeps the request count low on a busy add-on.
-                        val searchable = manifest.catalogs
-                            .filter { it.supportsSearch }
-                            .sortedByDescending { it.type.equals("tv", true) }
-                            .take(MAX_CATALOGUES_PER_ADDON)
+                        // A few live-TV catalogues plus a few film/series/anime ones:
+                        // restricting a search to live TV is exactly why Jujutsu Kaisen
+                        // could not be found even though the add-on publishes it.
+                        val all = manifest.catalogs.filter { it.supportsSearch }
+                        val searchable = all.filter { it.type.equals("tv", true) }
+                            .take(MAX_TV_CATALOGUES) +
+                            all.filterNot { it.type.equals("tv", true) }
+                                .take(MAX_OTHER_CATALOGUES)
                         searchable.flatMap { catalog ->
                             runCatching { addon.catalog(catalog.type, catalog.id, term) }
                                 .getOrDefault(emptyList())
@@ -76,11 +83,24 @@ object AddonSearch {
                 }.awaitAll().flatten()
             }
                 .distinctBy { "${it.addonBase}|${it.type}|${it.id}" }
-                // The add-on's own search is generous and returns unrelated titles, so
-                // the same name filter the TV applies locally is applied here too.
-                .filter { it.name.contains(term, ignoreCase = true) }
+                // The add-on's own search is generous, so results are still filtered —
+                // but by whole words, not by an exact substring, which hid relevant
+                // titles and made a small misspelling return nothing.
+                .filter { matches(it.name, term) }
                 .take(limit)
         }
+
+    /**
+     * True when the whole term appears in [name], or when any word of three
+     * letters or more does. "kisen" therefore still finds "Jujutsu Kaisen",
+     * while unrelated titles the add-on likes to pad its answers with are dropped.
+     */
+    private fun matches(name: String, term: String): Boolean {
+        if (name.contains(term, ignoreCase = true)) return true
+        return term.split(Regex("\\s+"))
+            .filter { it.length >= 3 }
+            .any { word -> name.contains(word, ignoreCase = true) }
+    }
 
     /**
      * Resolves a playable stream for a title.
