@@ -64,6 +64,15 @@ class StremioAddon private constructor(private val root: String) {
 
     data class Manifest(val name: String, val catalogs: List<Catalog>)
 
+    /** One playable episode of a series, from the meta endpoint's `videos` list. */
+    data class Episode(
+        val id: String,
+        val title: String,
+        val season: Int,
+        val episode: Int,
+        val released: String?,
+    )
+
     class AddonException(message: String) : Exception(message)
 
     /** The add-on's root URL, without the trailing slash. */
@@ -93,6 +102,33 @@ class StremioAddon private constructor(private val root: String) {
             type,
         )
     }.getOrNull()
+
+    /**
+     * A series' episode list, from `/meta/{type}/{id}.json`'s `videos` array.
+     *
+     * Each episode id is what the Stremio `/stream/{type}/{id}` endpoint expects,
+     * so an episode can be resolved and played on its own rather than just the
+     * series as a whole.
+     */
+    suspend fun episodes(type: String, id: String): List<Episode> {
+        val meta = getJson("$root/meta/${path(type)}/${path(id)}.json").optJSONObject("meta")
+            ?: return emptyList()
+        val videos = meta.optJSONArray("videos") ?: return emptyList()
+        return (0 until videos.length()).mapNotNull { index ->
+            val obj = videos.optJSONObject(index) ?: return@mapNotNull null
+            val videoId = obj.optString("id").trim()
+            if (videoId.isEmpty()) return@mapNotNull null
+            Episode(
+                id = videoId,
+                title = obj.optString("title").trim()
+                    .ifEmpty { obj.optString("name").trim() }
+                    .ifEmpty { "Episode ${obj.optInt("episode", 0)}" },
+                season = obj.optInt("season", 0),
+                episode = obj.optInt("episode", 0),
+                released = obj.optString("released").trim().ifEmpty { null },
+            )
+        }
+    }
 
     private suspend fun getJson(url: String): JSONObject = withContext(Dispatchers.IO) {
         // Let OkHttp supply its default headers. An explicit Accept header was

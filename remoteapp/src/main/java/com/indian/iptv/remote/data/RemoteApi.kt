@@ -29,6 +29,23 @@ data class AddonResult(
     val addonBase: String,
 )
 
+/** One episode of a series, from the add-on's meta endpoint. */
+data class AddonEpisode(
+    val id: String,
+    val title: String,
+    val season: Int,
+    val episode: Int,
+    val released: String?,
+)
+
+/** A title's episode list. Empty for live channels and single-file titles. */
+data class AddonMeta(
+    val type: String,
+    val id: String,
+    val addonBase: String,
+    val episodes: List<AddonEpisode>,
+)
+
 /** What the TV is playing right now. */
 data class NowPlaying(
     val id: String?,
@@ -171,6 +188,30 @@ class RemoteApi(host: String, private val token: String) {
                 addonBase = obj.optString("addon"),
             )
         }
+    }
+
+    /** A title's episode list, used to offer a picker for series. */
+    suspend fun addonMeta(type: String, id: String, addonBase: String): AddonMeta {
+        val json = get(
+            "remote/addons/meta",
+            mapOf("type" to type, "id" to id, "addon" to addonBase),
+        )
+        val array = json.optJSONArray("episodes")
+        val episodes = if (array == null) {
+            emptyList()
+        } else {
+            (0 until array.length()).mapNotNull { i ->
+                val obj = array.optJSONObject(i) ?: return@mapNotNull null
+                AddonEpisode(
+                    id = obj.optString("id"),
+                    title = obj.optString("title"),
+                    season = obj.optInt("season"),
+                    episode = obj.optInt("episode"),
+                    released = obj.optString("released").takeIf { it.isNotBlank() && it != "null" },
+                )
+            }
+        }
+        return AddonMeta(type, id, addonBase, episodes)
     }
 
     /** Plays an add-on title on the TV, resolving its stream there. */

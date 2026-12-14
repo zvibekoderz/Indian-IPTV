@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.util.Log
 import com.indian.iptv.IptvApp
+import com.indian.iptv.data.addon.StremioAddon
 import com.indian.iptv.data.db.ChannelDao
 import com.indian.iptv.data.db.toDomain
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +122,7 @@ class RemoteControlServer(
                 method == "GET" && path == "remote/addons/search" ->
                     addonSearchJson(dao, query["q"].orEmpty(), query["limit"]?.toIntOrNull() ?: 40)
                 method == "POST" && path == "remote/addons/play" -> addonPlayJson(json)
+                method == "GET" && path == "remote/addons/meta" -> addonMetaJson(query)
                 method == "GET" && path == "remote/settings" -> settingsJson(app)
                 method == "POST" && path == "remote/settings" -> updateSettingsJson(app, json)
                 method == "POST" && path == "remote/key" -> keyJson(json)
@@ -378,6 +380,39 @@ class RemoteControlServer(
             },
         )
         return JSONObject().put("ok", ok).put("id", rawId).put("name", name)
+    }
+
+    /**
+     * A title's episode list, so the phone can offer a picker instead of playing
+     * whatever the add-on happens to return first.
+     */
+    private suspend fun addonMetaJson(query: Map<String, String>): JSONObject {
+        val type = query["type"].orEmpty().ifBlank { "other" }
+        val id = query["id"].orEmpty()
+        val addonBase = query["addon"].orEmpty()
+        if (id.isEmpty()) return JSONObject().put("error", "missing id")
+        val metaId = id.replace(Regex("^addon:\\d+:[A-Za-z]+:"), "")
+        val app = IptvApp.get()
+        val addon = StremioAddon.create(addonBase)
+            ?: app.settings.addonUrls.first().mapNotNull { StremioAddon.create(it) }.firstOrNull()
+            ?: return JSONObject().put("error", "no add-on configured")
+        val episodes = runCatching { addon.episodes(type, metaId) }.getOrDefault(emptyList())
+        val array = JSONArray()
+        episodes.forEach { ep ->
+            array.put(JSONObject()
+                .put("id", ep.id)
+                .put("title", ep.title)
+                .put("season", ep.season)
+                .put("episode", ep.episode)
+                .put("released", ep.released),
+            )
+        }
+        return JSONObject()
+            .put("id", id)
+            .put("type", type)
+            .put("addon", addonBase)
+            .put("count", episodes.size)
+            .put("episodes", array)
     }
 
     private fun keyJson(json: JSONObject): JSONObject {

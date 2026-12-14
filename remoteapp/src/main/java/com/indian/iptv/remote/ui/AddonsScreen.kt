@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +37,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.indian.iptv.remote.data.AddonEpisode
 import com.indian.iptv.remote.data.AddonResult
 import com.indian.iptv.remote.data.RemoteApi
 import kotlinx.coroutines.delay
@@ -57,6 +60,42 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var addonSummary by remember { mutableStateOf<String?>(null) }
     var playingId by remember { mutableStateOf<String?>(null) }
+    var loadingMeta by remember { mutableStateOf(false) }
+    // When a title has several episodes, these are shown in a picker instead of
+    // just playing whatever the add-on returns first.
+    var episodePicker by remember { mutableStateOf<Pair<AddonResult, List<AddonEpisode>>?>(null) }
+
+    /** Plays one title or one specific episode of it on the TV. */
+    fun play(result: AddonResult, episodeId: String = result.id, displayName: String = result.name) {
+        playingId = episodeId
+        scope.launch {
+            runCatching { api?.addonPlay(result.type, episodeId, result.addonBase, displayName) }
+                .onSuccess { playingId = null }
+                .onFailure {
+                    playingId = null
+                    message = it.message
+                }
+        }
+    }
+
+    /**
+     * A series opens an episode picker; a channel or a single-file title plays at once.
+     * Without this, tapping a series only ever played the add-on's first episode.
+     */
+    fun open(result: AddonResult) {
+        val client = api ?: return
+        scope.launch {
+            loadingMeta = true
+            val meta = runCatching { client.addonMeta(result.type, result.id, result.addonBase) }
+                .getOrNull()
+            loadingMeta = false
+            if (meta != null && meta.episodes.size > 1) {
+                episodePicker = result to meta.episodes
+            } else {
+                play(result)
+            }
+        }
+    }
 
     LaunchedEffect(api) {
         val client = api ?: return@LaunchedEffect
@@ -128,24 +167,7 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                playingId = channel.id
-                                scope.launch {
-                                    runCatching {
-                                        api.addonPlay(
-                                            channel.type,
-                                            channel.id,
-                                            channel.addonBase,
-                                            channel.name,
-                                        )
-                                    }
-                                        .onSuccess { playingId = null }
-                                        .onFailure {
-                                            playingId = null
-                                            message = it.message
-                                        }
-                                }
-                            }
+                            .clickable { open(channel) }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -189,5 +211,55 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (loadingMeta) {
+        AlertDialog(
+            onDismissRequest = { loadingMeta = false },
+            title = { Text("Loading episodes…") },
+            text = { CircularProgressIndicator() },
+            confirmButton = {},
+        )
+    }
+
+    // A series offers its episodes here; choosing one plays exactly that episode.
+    episodePicker?.let { (result, episodes) ->
+        AlertDialog(
+            onDismissRequest = { episodePicker = null },
+            title = { Text(result.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                LazyColumn {
+                    items(episodes, key = { it.id }) { episode ->
+                        TextButton(
+                            onClick = {
+                                val display = buildString {
+                                    append(result.name)
+                                    if (episode.season > 0 || episode.episode > 0) {
+                                        append(" · S${episode.season}E${episode.episode}")
+                                    }
+                                }
+                                episodePicker = null
+                                play(result, episode.id, display)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                buildString {
+                                    if (episode.season > 0 || episode.episode > 0) {
+                                        append("S${episode.season}E${episode.episode} · ")
+                                    }
+                                    append(episode.title)
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { episodePicker = null }) { Text("Close") }
+            },
+        )
     }
 }
