@@ -117,6 +117,9 @@ class RemoteControlServer(
                 method == "GET" && path == "remote/channels" ->
                     channelsJson(dao, query["q"].orEmpty(), query["limit"]?.toIntOrNull() ?: 60)
                 method == "GET" && path == "remote/favorites" -> favoritesJson(dao, app)
+                method == "GET" && path == "remote/addons" -> addonsJson(app)
+                method == "GET" && path == "remote/addons/search" ->
+                    addonSearchJson(dao, query["q"].orEmpty(), query["limit"]?.toIntOrNull() ?: 40)
                 method == "GET" && path == "remote/settings" -> settingsJson(app)
                 method == "POST" && path == "remote/settings" -> updateSettingsJson(app, json)
                 method == "POST" && path == "remote/key" -> keyJson(json)
@@ -275,6 +278,42 @@ class RemoteControlServer(
             .put("ok", true)
             .put("changed", JSONArray(changed))
             .put("sourceRefresh", sourceChanged)
+    }
+
+    /** The add-ons configured on the TV, so the phone can browse their catalogues. */
+    private suspend fun addonsJson(app: IptvApp): JSONObject {
+        val urls = app.settings.addonUrls.first()
+        val count = runCatching { app.database.channelDao().addonChannels().size }.getOrDefault(0)
+        return JSONObject()
+            .put("addons", JSONArray(urls))
+            .put("importedChannels", count)
+    }
+
+    /**
+     * Searches every add-on channel the TV has imported.
+     *
+     * This is the same database search the TV's own Add-ons tab uses for its local
+     * hits, so the phone sees the same results the TV would show — posters, titles
+     * and catalogue names included. Tapping one plays it through /remote/play.
+     */
+    private suspend fun addonSearchJson(dao: ChannelDao, query: String, limit: Int): JSONObject {
+        val trimmed = query.trim()
+        val rows = withContext(Dispatchers.IO) {
+            dao.searchAddonChannels(trimmed, limit.coerceIn(1, 100)).first()
+        }
+        val array = JSONArray()
+        rows.forEach { entity ->
+            val channel = entity.toDomain()
+            array.put(JSONObject()
+                .put("id", channel.id)
+                .put("name", channel.name)
+                .put("logo", channel.logoUrl)
+                .put("group", channel.groupTitle)
+                .put("type", channel.type.name)
+                .put("hasStream", channel.streamUrl != null),
+            )
+        }
+        return JSONObject().put("query", trimmed).put("count", rows.size).put("channels", array)
     }
 
     private fun keyJson(json: JSONObject): JSONObject {

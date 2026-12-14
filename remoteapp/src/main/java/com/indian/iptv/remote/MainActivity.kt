@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.indian.iptv.remote.data.RemoteApi
 import com.indian.iptv.remote.data.RemoteSettings
+import com.indian.iptv.remote.ui.AddonsScreen
 import com.indian.iptv.remote.ui.ChannelsScreen
 import com.indian.iptv.remote.ui.ConnectScreen
 import com.indian.iptv.remote.ui.RemoteScreen
@@ -44,7 +45,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab { Remote, Channels, TvSettings, Connect }
+private enum class Tab { Remote, Channels, Addons, TvSettings, Connect }
 
 @Composable
 private fun RemoteRoot() {
@@ -64,6 +65,7 @@ private fun RemoteRoot() {
             when (tab) {
                 Tab.Remote -> RemoteScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.Channels -> ChannelsScreen(api = api, onConnect = { tab = Tab.Connect })
+                Tab.Addons -> AddonsScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.TvSettings -> TvSettingsScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.Connect -> ConnectScreen(
                     settings = settings,
@@ -87,6 +89,12 @@ private fun RemoteRoot() {
                 onClick = { tab = Tab.Channels },
                 icon = { Icon(Icons.Filled.List, contentDescription = null) },
                 label = { Text("Channels") },
+            )
+            NavigationBarItem(
+                selected = tab == Tab.Addons,
+                onClick = { tab = Tab.Addons },
+                icon = { Icon(Icons.Filled.PlayArrow, contentDescription = null) },
+                label = { Text("Add-ons") },
             )
             NavigationBarItem(
                 selected = tab == Tab.TvSettings,

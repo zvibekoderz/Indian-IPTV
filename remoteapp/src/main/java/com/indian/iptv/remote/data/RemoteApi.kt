@@ -134,6 +134,35 @@ class RemoteApi(host: String, private val token: String) {
     /** Reads the TV's current settings. */
     suspend fun settings(): JSONObject = get("remote/settings")
 
+    /** The add-ons configured on the TV and how many channels they have imported. */
+    suspend fun addons(): Pair<List<String>, Int> {
+        val json = get("remote/addons")
+        val urls = json.optJSONArray("addons")?.let { array ->
+            (0 until array.length()).map { array.optString(it) }
+        }.orEmpty()
+        return urls to json.optInt("importedChannels")
+    }
+
+    /** Searches every add-on channel the TV has imported. */
+    suspend fun addonSearch(query: String, limit: Int = 40): List<RemoteChannel> {
+        val json = get(
+            "remote/addons/search",
+            mapOf("q" to query, "limit" to limit.toString()),
+        )
+        val array = json.optJSONArray("channels") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            RemoteChannel(
+                id = obj.optString("id"),
+                name = obj.optString("name"),
+                logo = obj.optString("logo").takeIf { it.startsWith("http", true) },
+                group = obj.optString("group").takeIf { it.isNotBlank() && it != "null" },
+                number = null,
+                isHd = false,
+            )
+        }
+    }
+
     /** Applies a partial settings update; returns the TV's acknowledgement. */
     suspend fun updateSettings(payload: JSONObject): JSONObject = post("remote/settings", payload)
 
