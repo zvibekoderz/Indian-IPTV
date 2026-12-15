@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.indian.iptv.remote.data.AddonEpisode
 import com.indian.iptv.remote.data.AddonResult
+import com.indian.iptv.remote.data.AddonSource
 import com.indian.iptv.remote.data.RemoteApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,12 +65,28 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
     // When a title has several episodes, these are shown in a picker instead of
     // just playing whatever the add-on returns first.
     var episodePicker by remember { mutableStateOf<Pair<AddonResult, List<AddonEpisode>>?>(null) }
+    // When it has no episode metadata but several sources, those are offered instead.
+    var sourcePicker by remember { mutableStateOf<Pair<AddonResult, List<AddonSource>>?>(null) }
 
-    /** Plays one title or one specific episode of it on the TV. */
-    fun play(result: AddonResult, episodeId: String = result.id, displayName: String = result.name) {
+    /** Plays one title, one specific episode, or one specific source of it on the TV. */
+    fun play(
+        result: AddonResult,
+        episodeId: String = result.id,
+        displayName: String = result.name,
+        source: AddonSource? = null,
+    ) {
         playingId = episodeId
         scope.launch {
-            runCatching { api?.addonPlay(result.type, episodeId, result.addonBase, displayName) }
+            runCatching {
+                api?.addonPlay(
+                    result.type,
+                    episodeId,
+                    result.addonBase,
+                    displayName,
+                    source?.url,
+                    source?.headers ?: emptyMap(),
+                )
+            }
                 .onSuccess { playingId = null }
                 .onFailure {
                     playingId = null
@@ -89,10 +106,14 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
             val meta = runCatching { client.addonMeta(result.type, result.id, result.addonBase) }
                 .getOrNull()
             loadingMeta = false
-            if (meta != null && meta.episodes.size > 1) {
-                episodePicker = result to meta.episodes
-            } else {
-                play(result)
+            when {
+                meta != null && meta.episodes.size > 1 ->
+                    episodePicker = result to meta.episodes
+                // No episode list, but several sources: let the user pick a
+                // quality/provider instead of silently taking the first one.
+                meta != null && meta.sources.size > 1 ->
+                    sourcePicker = result to meta.sources
+                else -> play(result)
             }
         }
     }
@@ -259,6 +280,38 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = { episodePicker = null }) { Text("Close") }
+            },
+        )
+    }
+
+    // No episode metadata? The title's sources are offered instead, and the chosen
+    // one is played directly rather than the add-on's first stream.
+    sourcePicker?.let { (result, sources) ->
+        AlertDialog(
+            onDismissRequest = { sourcePicker = null },
+            title = { Text(result.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                LazyColumn {
+                    items(sources, key = { it.url }) { source ->
+                        TextButton(
+                            onClick = {
+                                sourcePicker = null
+                                play(result, displayName = result.name, source = source)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !source.isDrm,
+                        ) {
+                            Text(
+                                if (source.isDrm) "🔒 ${source.label}" else source.label,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { sourcePicker = null }) { Text("Close") }
             },
         )
     }

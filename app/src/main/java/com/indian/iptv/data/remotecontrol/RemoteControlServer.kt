@@ -358,6 +358,26 @@ class RemoteControlServer(
         // A database id looks like addon:0:TV:cnc:…; the stream endpoint wants the
         // bare meta id after the last type prefix.
         val metaId = rawId.replace(Regex("^addon:\\d+:[A-Za-z]+:"), "")
+        // A source the phone picked explicitly is played as-is; otherwise the best
+        // stream is resolved on the add-on.
+        val directUrl = json.optString("url").trim()
+        if (directUrl.startsWith("http", true)) {
+            val headers = json.optJSONObject("headers")?.let { obj ->
+                obj.keys().asSequence().associateWith { obj.optString(it) }
+            } ?: emptyMap()
+            val ok = RemoteControl.playAdhoc(
+                id = rawId,
+                url = directUrl,
+                name = name,
+                headers = headers,
+                contentType = when (type.lowercase()) {
+                    "movie", "other" -> "MOVIE"
+                    "series" -> "SERIES"
+                    else -> "TV"
+                },
+            )
+            return JSONObject().put("ok", ok).put("id", rawId).put("name", name)
+        }
         val stream = AddonSearch.resolvePlayable(
             addonBase,
             type,
@@ -407,12 +427,28 @@ class RemoteControlServer(
                 .put("released", ep.released),
             )
         }
+        // Not every add-on publishes episode metadata. When there is none, the
+        // title's sources are returned instead, so the phone can still offer a
+        // picker (quality / provider) rather than playing the first one blindly.
+        val sourcesArray = JSONArray()
+        if (episodes.isEmpty()) {
+            val streams = runCatching { addon.streams(type, metaId) }.getOrDefault(emptyList())
+            streams.forEach { stream ->
+                sourcesArray.put(JSONObject()
+                    .put("url", stream.url)
+                    .put("label", stream.label)
+                    .put("isDrm", stream.isDrm)
+                    .put("headers", JSONObject(stream.headers as Map<*, *>)),
+                )
+            }
+        }
         return JSONObject()
             .put("id", id)
             .put("type", type)
             .put("addon", addonBase)
             .put("count", episodes.size)
             .put("episodes", array)
+            .put("sources", sourcesArray)
     }
 
     private fun keyJson(json: JSONObject): JSONObject {

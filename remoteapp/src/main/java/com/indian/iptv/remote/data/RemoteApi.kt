@@ -38,12 +38,21 @@ data class AddonEpisode(
     val released: String?,
 )
 
-/** A title's episode list. Empty for live channels and single-file titles. */
+/** One playable source for a title, used when no episode metadata exists. */
+data class AddonSource(
+    val url: String,
+    val label: String,
+    val isDrm: Boolean,
+    val headers: Map<String, String>,
+)
+
+/** A title's episode list, plus its sources when there are no episodes. */
 data class AddonMeta(
     val type: String,
     val id: String,
     val addonBase: String,
     val episodes: List<AddonEpisode>,
+    val sources: List<AddonSource> = emptyList(),
 )
 
 /** What the TV is playing right now. */
@@ -211,19 +220,45 @@ class RemoteApi(host: String, private val token: String) {
                 )
             }
         }
-        return AddonMeta(type, id, addonBase, episodes)
+        val sourcesArray = json.optJSONArray("sources")
+        val sources = if (sourcesArray == null) {
+            emptyList()
+        } else {
+            (0 until sourcesArray.length()).mapNotNull { i ->
+                val obj = sourcesArray.optJSONObject(i) ?: return@mapNotNull null
+                val headers = obj.optJSONObject("headers")?.let { h ->
+                    h.keys().asSequence().associateWith { h.optString(it) }
+                } ?: emptyMap()
+                AddonSource(
+                    url = obj.optString("url"),
+                    label = obj.optString("label").ifBlank { "Play" },
+                    isDrm = obj.optBoolean("isDrm"),
+                    headers = headers,
+                )
+            }
+        }
+        return AddonMeta(type, id, addonBase, episodes, sources)
     }
 
     /** Plays an add-on title on the TV, resolving its stream there. */
-    suspend fun addonPlay(type: String, id: String, addonBase: String, name: String): Boolean {
-        val response = post(
-            "remote/addons/play",
-            JSONObject()
-                .put("type", type)
-                .put("id", id)
-                .put("addon", addonBase)
-                .put("name", name),
-        )
+    suspend fun addonPlay(
+        type: String,
+        id: String,
+        addonBase: String,
+        name: String,
+        url: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Boolean {
+        val payload = JSONObject()
+            .put("type", type)
+            .put("id", id)
+            .put("addon", addonBase)
+            .put("name", name)
+        if (!url.isNullOrBlank()) {
+            payload.put("url", url)
+            if (headers.isNotEmpty()) payload.put("headers", JSONObject(headers as Map<*, *>))
+        }
+        val response = post("remote/addons/play", payload)
         if (!response.optBoolean("ok")) {
             throw RemoteException(response.optString("error").ifBlank { "Couldn't play that title" })
         }
