@@ -17,6 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -61,6 +62,8 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var addonSummary by remember { mutableStateOf<String?>(null) }
     var playingId by remember { mutableStateOf<String?>(null) }
+    // Lets the user see films and series explicitly, not just live channels.
+    var typeFilter by remember { mutableStateOf("all") }
     var loadingMeta by remember { mutableStateOf(false) }
     // When a title has several episodes, these are shown in a picker instead of
     // just playing whatever the add-on returns first.
@@ -141,6 +144,15 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
         loading = false
     }
 
+    // The list the chips act on: everything, live TV only, or films and series.
+    val visible = remember(results, typeFilter) {
+        when (typeFilter) {
+            "tv" -> results.filter { it.type.equals("tv", ignoreCase = true) }
+            "vod" -> results.filterNot { it.type.equals("tv", ignoreCase = true) }
+            else -> results
+        }
+    }
+
     Scaffold(topBar = { TopAppBar(title = { Text("Add-ons on your TV") }) }) { padding ->
         if (api == null) {
             Column(Modifier.padding(24.dp)) {
@@ -164,6 +176,26 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                 label = { Text("Search add-ons") },
                 placeholder = { Text("Udaya, Colors Kannada, a film…") },
             )
+            Row(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = typeFilter == "all",
+                    onClick = { typeFilter = "all" },
+                    label = { Text("All") },
+                )
+                FilterChip(
+                    selected = typeFilter == "tv",
+                    onClick = { typeFilter = "tv" },
+                    label = { Text("Live TV") },
+                )
+                FilterChip(
+                    selected = typeFilter == "vod",
+                    onClick = { typeFilter = "vod" },
+                    label = { Text("Films & series") },
+                )
+            }
             addonSummary?.let {
                 Text(
                     it,
@@ -184,7 +216,7 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                 CircularProgressIndicator(Modifier.padding(16.dp))
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(results, key = { it.id }) { channel ->
+                items(visible, key = { it.id }) { channel ->
                     Row(
                         Modifier
                             .fillMaxWidth()

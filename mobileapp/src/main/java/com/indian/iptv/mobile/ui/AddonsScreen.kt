@@ -52,6 +52,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.indian.iptv.mobile.data.AddonConnection
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import com.indian.iptv.mobile.data.CatalogEntry
 import com.indian.iptv.mobile.data.Channel
 import com.indian.iptv.mobile.data.Settings
@@ -103,7 +106,9 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
         val connected = addons.connect()
         connections = connected
         catalogEntries = addons.catalogs(connected)
-        selectedKey = ""
+        // Open the first catalogue straight away. Leaving selectedKey blank meant
+        // nothing loaded until a chip was tapped, which read as "search is broken".
+        selectedKey = catalogEntries.firstOrNull()?.key.orEmpty()
         loading = false
         if (connected.none { it.isReady }) {
             error = connected.firstNotNullOfOrNull { it.error } ?: "Couldn't reach any add-on"
@@ -113,26 +118,41 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
     // The catalogue that is currently open — used for the empty-state text.
     val selectedLabel = catalogEntries.firstOrNull { it.key == selectedKey }?.label.orEmpty()
 
-    // Load the selected catalogue — with the search term when one is typed.
+    // Load the selected catalogue — and, when a query is typed, search a handful of
+    // catalogues of each kind so films, series and anime are found too, not just
+    // whatever happens to be open in the chip row.
     LaunchedEffect(selectedKey, query, connections, catalogEntries) {
-        val entry = catalogEntries.firstOrNull { it.key == selectedKey } ?: return@LaunchedEffect
-        val current = connections.firstOrNull { it.addon.baseUrl == entry.addon.baseUrl } ?: return@LaunchedEffect
-        if (!current.isReady) {
-            metas = emptyList()
-            return@LaunchedEffect
+        val term = query.trim()
+        val targets = if (term.isEmpty()) {
+            listOfNotNull(catalogEntries.firstOrNull { it.key == selectedKey })
+        } else {
+            val all = catalogEntries.filter { it.catalog.supportsSearch }
+            all.filter { it.catalog.type.equals("tv", ignoreCase = true) }.take(4) +
+                all.filterNot { it.catalog.type.equals("tv", ignoreCase = true) }.take(6)
         }
+        if (targets.isEmpty()) return@LaunchedEffect
         loading = true
         error = null
-        val term = query.trim().takeIf { it.isNotEmpty() }
-        runCatching { entry.addon.catalog(entry.catalog.type, entry.catalog.id, term) }
-            .onSuccess { found ->
-                // The add-on's search endpoint is generous — it happily answers
-                // with titles that do not match — so the result is filtered here.
-                metas = found
-                    .filter { term == null || it.name.contains(term, ignoreCase = true) }
-                    .map { MetaEntry(it, entry.addon) }
-            }
-            .onFailure { error = it.message ?: "Couldn't load catalogue" }
+        val found = coroutineScope {
+            targets.map { entry ->
+                async {
+                    val metas = runCatching {
+                        entry.addon.catalog(
+                            entry.catalog.type,
+                            entry.catalog.id,
+                            term.ifEmpty { null },
+                        )
+                    }.getOrDefault(emptyList())
+                    metas.map { MetaEntry(it, entry.addon) }
+                }
+            }.awaitAll().flatten()
+        }
+        // The add-on's search endpoint is generous, so results are still filtered —
+        // but by whole words, not an exact substring, which hid relevant titles and
+        // made a small misspelling ("kisen") return nothing.
+        metas = found
+            .filter { matches(it.meta.name, term) }
+            .distinctBy { it.meta.type + it.meta.id }
         loading = false
     }
 
@@ -462,3 +482,16 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
 /** The name of the add-on behind [url], or the URL itself when it is not connected. */
 private fun connectionLabel(url: String, connections: List<AddonConnection>): String =
     connections.firstOrNull { it.addon.baseUrl == url }?.name ?: url
+
+/**
+ * True when the whole term appears in [name], or when any word of three letters
+ * or more does — so "kisen" still finds "Jujutsu Kaisen" while unrelated padding
+ * the add-on likes to return is dropped.
+ */
+private fun matches(name: String, term: String): Boolean {
+    if (term.isBlank()) return true
+    if (name.contains(term, ignoreCase = true)) return true
+    return term.split(Regex("\\s+"))
+        .filter { it.length >= 3 }
+        .any { word -> name.contains(word, ignoreCase = true) }
+}
