@@ -260,6 +260,50 @@ class StremioAddonTest {
     }
 
     @Test
+    fun cncOtherTypeStillExposesEpisodes() {
+        // CNCVerse Bridge maps every non-live CloudStream type to "other".
+        // Filtering the UI on type == "series" therefore hid a valid videos array.
+        val meta = StremioAddon.parseMeta(
+            JSONObject(
+                """{
+                    "id":"cnc:series",
+                    "type":"other",
+                    "name":"A series",
+                    "videos":[
+                        {"id":"cnc:episode-1","title":"Episode 1","season":1,"episode":1},
+                        {"id":"cnc:episode-2","title":"Episode 2","season":1,"episode":2}
+                    ]
+                }""".trimIndent(),
+            ),
+            "other",
+        )!!
+
+        assertEquals("other", meta.type)
+        assertEquals(2, meta.videos.size)
+        assertEquals(listOf("cnc:episode-1", "cnc:episode-2"), meta.browsableVideos.map { it.id })
+    }
+
+    @Test
+    fun scheduledLiveTvVideosAreNotShownAsEpisodes() {
+        val meta = StremioAddon.parseMeta(
+            JSONObject(
+                """{
+                    "id":"channel-1",
+                    "type":"tv",
+                    "name":"Live channel",
+                    "behaviorHints":{"hasScheduledVideos":true},
+                    "videos":[{"id":"programme-1","title":"News","startTime":"2026-12-16T10:00:00Z"}]
+                }""".trimIndent(),
+            ),
+            "tv",
+        )!!
+
+        assertEquals(1, meta.videos.size)
+        assertTrue(meta.hasScheduledVideos)
+        assertTrue(meta.browsableVideos.isEmpty())
+    }
+
+    @Test
     fun addonProxyIsRecognised() {
         assertTrue(
             StremioAddon.isAddonProxy(

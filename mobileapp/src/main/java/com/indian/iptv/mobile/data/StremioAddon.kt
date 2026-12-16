@@ -49,7 +49,17 @@ class StremioAddon private constructor(private val root: String) {
         val videos: List<Episode> = emptyList(),
         val genres: List<String> = emptyList(),
         val imdbRating: String? = null,
-    )
+        /** Native EPG schedules are not series episodes and must not be shown as such. */
+        val hasScheduledVideos: Boolean = false,
+    ) {
+        /**
+         * Videos suitable for an episode list, regardless of the add-on's type label.
+         * CNCVerse Bridge uses "other" for both films and series, so checking only
+         * `type == "series"` hides valid episodes even after they were parsed.
+         */
+        val browsableVideos: List<Episode>
+            get() = if (hasScheduledVideos) emptyList() else videos
+    }
 
     /** One episode of a series. Its [id], not the series id, resolves its streams. */
     data class Episode(
@@ -183,6 +193,7 @@ class StremioAddon private constructor(private val root: String) {
                     entry?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                 },
                 imdbRating = obj.optString("imdbRating").trim().ifEmpty { null },
+                hasScheduledVideos = hints?.optBoolean("hasScheduledVideos") == true,
             )
         }
 

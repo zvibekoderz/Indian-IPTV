@@ -201,7 +201,7 @@ fun AddonsScreen(settings: Settings, onBack: () -> Unit, onPlay: (Channel) -> Un
         ) {
             detailError = "No episode metadata was supplied. Showing the title's sources instead."
         }
-        if (!full.meta.isSeriesWithEpisodes()) {
+        if (!full.meta.hasEpisodesToBrowse()) {
             streamTarget = full.titleTarget()
         }
     }
@@ -554,7 +554,9 @@ private fun AddonDetailScreen(
     onEpisode: (StremioAddon.Episode) -> Unit,
 ) {
     val meta = entry.meta
-    val episodes = if (meta.type.equals("series", ignoreCase = true)) meta.videos else emptyList()
+    // Some add-ons (including CNCVerse Bridge) label series as "other".
+    // The presence of meta.videos, not that type label, determines the episode list.
+    val episodes = meta.browsableVideos
     val seasons = remember(meta.id, episodes) {
         episodes.map { it.season }.distinct().sorted()
     }
@@ -863,8 +865,7 @@ private fun StreamPickerDialog(
     )
 }
 
-private fun StremioAddon.Meta.isSeriesWithEpisodes(): Boolean =
-    type.equals("series", ignoreCase = true) && videos.isNotEmpty()
+private fun StremioAddon.Meta.hasEpisodesToBrowse(): Boolean = browsableVideos.isNotEmpty()
 
 private fun MetaEntry.titleTarget(): StreamTarget = StreamTarget(
     type = meta.type,
