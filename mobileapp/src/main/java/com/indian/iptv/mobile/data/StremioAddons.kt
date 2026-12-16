@@ -28,6 +28,12 @@ data class CatalogEntry(
     val label: String get() = catalog.name
 }
 
+/** Full metadata, together with the add-on that supplied it. */
+data class MetaResult(
+    val addon: StremioAddon,
+    val meta: StremioAddon.Meta,
+)
+
 /** A stream offered by one of the connected add-ons. */
 data class StreamEntry(
     val addon: StremioAddon,
@@ -79,6 +85,43 @@ class StremioAddons(urls: List<String>) {
         }
 
     /**
+     * Resolves full metadata independently from streams, as Stremio does.
+     *
+     * A catalogue/stream add-on often has no meta resource of its own. Try every
+     * configured add-on and prefer the first result that actually has episodes.
+     * For IMDb ids, Cinemeta is the same built-in metadata fallback Stremio uses;
+     * it is never added to [clients] and is therefore never used for streams.
+     */
+    suspend fun meta(
+        type: String,
+        id: String,
+        preferred: StremioAddon? = null,
+    ): MetaResult? = withContext(Dispatchers.IO) {
+        val ordered = if (preferred != null && clients.any { it.baseUrl == preferred.baseUrl }) {
+            listOf(preferred) + clients.filter { it.baseUrl != preferred.baseUrl }
+        } else {
+            clients
+        }
+        val withMetadataFallback = if (
+            id.startsWith("tt", ignoreCase = true) &&
+            ordered.none { it.baseUrl.equals(CINEMETA_ROOT, ignoreCase = true) }
+        ) {
+            ordered + listOfNotNull(StremioAddon.create(CINEMETA_ROOT))
+        } else {
+            ordered
+        }
+
+        var first: MetaResult? = null
+        for (addon in withMetadataFallback) {
+            val meta = runCatching { addon.meta(type, id) }.getOrNull() ?: continue
+            val result = MetaResult(addon, meta)
+            if (first == null) first = result
+            if (meta.videos.isNotEmpty()) return@withContext result
+        }
+        first
+    }
+
+    /**
      * The streams for a title, newest add-on first.
      *
      * The add-on the title came from is asked first; the others are only used
@@ -109,5 +152,9 @@ class StremioAddons(urls: List<String>) {
             compareBy<StreamEntry> { it.stream.isDrm }
                 .thenBy { StremioAddon.isExpiredUrl(it.stream.url) },
         )
+    }
+
+    private companion object {
+        const val CINEMETA_ROOT = "https://v3-cinemeta.strem.io"
     }
 }

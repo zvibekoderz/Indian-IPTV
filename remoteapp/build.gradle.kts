@@ -36,6 +36,8 @@ android {
         }
         release {
             isMinifyEnabled = false
+            // Keep release APKs upgrade-compatible with the checked-in debug builds.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

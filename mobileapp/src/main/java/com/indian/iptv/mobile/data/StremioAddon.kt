@@ -45,6 +45,21 @@ class StremioAddon private constructor(private val root: String) {
         val directUrl: String? = null,
         /** True when the title is only reachable through a DRM license server. */
         val isDrm: Boolean = false,
+        /** Series episodes from the Stremio meta endpoint's `videos` array. */
+        val videos: List<Episode> = emptyList(),
+        val genres: List<String> = emptyList(),
+        val imdbRating: String? = null,
+    )
+
+    /** One episode of a series. Its [id], not the series id, resolves its streams. */
+    data class Episode(
+        val id: String,
+        val title: String,
+        val season: Int,
+        val episode: Int,
+        val released: String?,
+        val thumbnail: String? = null,
+        val overview: String? = null,
     )
 
     data class Stream(
@@ -157,12 +172,55 @@ class StremioAddon private constructor(private val root: String) {
                 poster = obj.optString("poster").trim().takeIf { it.startsWith("http", true) },
                 background = obj.optString("background").trim().takeIf { it.startsWith("http", true) },
                 description = obj.optString("description").trim().ifEmpty { null },
-                releaseInfo = obj.optString("releaseInfo").trim().ifEmpty { null },
+                releaseInfo = obj.optString("releaseInfo").trim()
+                    .ifEmpty { obj.optString("year").trim() }
+                    .ifEmpty { null },
                 posterShape = obj.optString("posterShape").trim().takeIf { it.isNotEmpty() },
                 directUrl = payload?.url,
                 isDrm = payload?.isDrm == true,
+                videos = parseEpisodes(obj.optJSONArray("videos")),
+                genres = obj.optJSONArray("genres").orEmpty().mapNotNull { entry ->
+                    entry?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                },
+                imdbRating = obj.optString("imdbRating").trim().ifEmpty { null },
             )
         }
+
+        /**
+         * Parses the `meta.videos` array described by Stremio's meta contract.
+         * Cinemeta uses `name` for the episode title and `number` on some entries,
+         * so both are accepted in addition to the documented `title`/`episode` keys.
+         */
+        internal fun parseEpisodes(videos: JSONArray?): List<Episode> =
+            videos.orEmpty().mapIndexedNotNull { index, raw ->
+                val obj = raw as? JSONObject ?: return@mapIndexedNotNull null
+                val videoId = obj.optString("id").trim()
+                if (videoId.isEmpty()) return@mapIndexedNotNull null
+                val season = obj.optInt("season", 0)
+                val episode = obj.optInt("episode", obj.optInt("number", 0))
+                val title = obj.optString("title").trim()
+                    .ifEmpty { obj.optString("name").trim() }
+                    .ifEmpty {
+                        when {
+                            episode > 0 -> "Episode $episode"
+                            else -> "Episode ${index + 1}"
+                        }
+                    }
+                Episode(
+                    id = videoId,
+                    title = title,
+                    season = season,
+                    episode = episode,
+                    released = obj.optString("released").trim()
+                        .ifEmpty { obj.optString("firstAired").trim() }
+                        .ifEmpty { null },
+                    thumbnail = obj.optString("thumbnail").trim()
+                        .takeIf { it.startsWith("http", true) },
+                    overview = obj.optString("overview").trim()
+                        .ifEmpty { obj.optString("description").trim() }
+                        .ifEmpty { null },
+                )
+            }
 
         internal fun parseStreams(json: JSONObject, root: String = ""): List<Stream> =
             json.optJSONArray("streams").orEmpty().mapNotNull { raw ->

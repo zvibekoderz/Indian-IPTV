@@ -20,8 +20,8 @@ android {
         // Android 9 (API 28) floor, per project requirement.
         minSdk = 28
         targetSdk = 34
-        versionCode = 22
-        versionName = "1.13.2"
+        versionCode = 23
+        versionName = "1.14.0"
     }
 
     signingConfigs {
@@ -40,6 +40,8 @@ android {
         }
         release {
             isMinifyEnabled = false
+            // CI and local release APKs use the same stable key as debug APKs.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

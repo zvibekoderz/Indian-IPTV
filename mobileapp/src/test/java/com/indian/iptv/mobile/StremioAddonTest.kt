@@ -195,6 +195,71 @@ class StremioAddonTest {
     }
 
     @Test
+    fun metaReadsStremioAndCinemetaEpisodeFields() {
+        val meta = StremioAddon.parseMeta(
+            JSONObject(
+                """{
+                    "id":"tt0386676",
+                    "type":"series",
+                    "name":"The Office",
+                    "year":"2005–2013",
+                    "genres":["Comedy"],
+                    "videos":[
+                        {
+                            "id":"tt0386676:1:1",
+                            "name":"Pilot",
+                            "season":1,
+                            "episode":1,
+                            "overview":"The documentary crew arrives.",
+                            "thumbnail":"https://images.example.com/pilot.jpg",
+                            "firstAired":"2005-03-24T00:00:00.000Z"
+                        },
+                        {
+                            "id":"tt0386676:1:2",
+                            "title":"Diversity Day",
+                            "season":1,
+                            "number":2,
+                            "released":"2005-03-29T00:00:00.000Z"
+                        }
+                    ]
+                }""".trimIndent(),
+            ),
+            "series",
+        )!!
+
+        assertEquals("2005–2013", meta.releaseInfo)
+        assertEquals(listOf("Comedy"), meta.genres)
+        assertEquals(2, meta.videos.size)
+        val pilot = meta.videos[0]
+        assertEquals("tt0386676:1:1", pilot.id)
+        assertEquals("Pilot", pilot.title)
+        assertEquals(1, pilot.season)
+        assertEquals(1, pilot.episode)
+        assertEquals("The documentary crew arrives.", pilot.overview)
+        assertEquals("https://images.example.com/pilot.jpg", pilot.thumbnail)
+        assertEquals("2005-03-24T00:00:00.000Z", pilot.released)
+        assertEquals(2, meta.videos[1].episode)
+        assertEquals("Diversity Day", meta.videos[1].title)
+    }
+
+    @Test
+    fun episodeListSkipsInvalidEntriesAndKeepsSpecials() {
+        val episodes = StremioAddon.parseEpisodes(
+            org.json.JSONArray(
+                """[
+                    {"name":"Missing id","season":1,"episode":1},
+                    {"id":"show:0:1","season":0,"number":1},
+                    {"id":"show:1:1","season":1,"episode":1}
+                ]""".trimIndent(),
+            ),
+        )
+        assertEquals(listOf("show:0:1", "show:1:1"), episodes.map { it.id })
+        assertEquals(0, episodes.first().season)
+        assertEquals(1, episodes.first().episode)
+        assertEquals("Episode 1", episodes.first().title)
+    }
+
+    @Test
     fun addonProxyIsRecognised() {
         assertTrue(
             StremioAddon.isAddonProxy(
