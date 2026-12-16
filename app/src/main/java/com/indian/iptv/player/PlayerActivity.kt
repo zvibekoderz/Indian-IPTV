@@ -386,14 +386,33 @@ class PlayerActivity : ComponentActivity() {
                 else -> withContext(Dispatchers.IO) { loadChannels(ids, scopeType) }
             }
             if (loaded.isEmpty()) { finish(); return@launch }
-            channels = loaded
-            currentIndex = loaded.indexOfFirst { it.id == startId }.coerceAtLeast(0)
+            val requestedIndex = requestedChannelIndex(loaded, startId)
+            val selection = if (requestedIndex >= 0) {
+                loaded to requestedIndex
+            } else {
+                // A refresh can replace the list between search and playback. Add only the
+                // exact requested row when it is playable and allowed; never substitute 0.
+                val requested = loadRequestedChannel(startId)
+                if (requested == null) {
+                    loaded to -1
+                } else {
+                    val augmented = loaded + requested
+                    augmented to requestedChannelIndex(augmented, startId)
+                }
+            }
+            if (selection.second < 0) {
+                Log.w(TAG, "Requested channel $startId is not available; refusing to play index 0")
+                finish()
+                return@launch
+            }
+            channels = selection.first
+            currentIndex = selection.second
             previousChannel = null
             playingChannel = null
             pendingResumeMs = resumeMs
             channelsLoaded = true
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startPlayback()
-            if (loaded.getOrNull(currentIndex)?.type == ContentType.TV) loadLiveIndex()
+            if (channels.getOrNull(currentIndex)?.type == ContentType.TV) loadLiveIndex()
         }
     }
 
@@ -412,6 +431,18 @@ class PlayerActivity : ComponentActivity() {
             rows.map { it.toDomain() }.filter { it.streamUrl != null },
             IptvApp.get().kidsMode.value,
         ) { it.groupTitle }
+    }
+
+    /** Loads one explicitly requested playable row without bypassing profile restrictions. */
+    private suspend fun loadRequestedChannel(id: String): Channel? {
+        val channel = withContext(Dispatchers.IO) {
+            dao.getChannelsByIds(listOf(id)).firstOrNull()?.toDomain()
+        } ?: return null
+        if (channel.streamUrl == null) return null
+        return com.indian.iptv.data.AdultContent.filterChannels(
+            listOf(channel),
+            IptvApp.get().kidsMode.value,
+        ) { it.groupTitle }.firstOrNull()
     }
 
     override fun onStart() {

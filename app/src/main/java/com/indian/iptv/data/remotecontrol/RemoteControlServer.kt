@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.util.Log
 import com.indian.iptv.IptvApp
 import com.indian.iptv.data.addon.AddonEpisodeResolver
+import com.indian.iptv.data.addon.AddonStreamResolver
 import com.indian.iptv.data.addon.StremioAddon
 import com.indian.iptv.data.db.ChannelDao
 import com.indian.iptv.data.db.toDomain
@@ -460,11 +461,46 @@ class RemoteControlServer(
         return JSONObject().put("ok", ok).put("key", key)
     }
 
-    private fun playJson(json: JSONObject): JSONObject {
+    private suspend fun playJson(json: JSONObject): JSONObject {
         val id = json.optString("id").trim()
         if (id.isEmpty()) return JSONObject().put("ok", false).put("error", "missing id")
-        val ok = RemoteControl.play(id, json.optString("name"))
-        return JSONObject().put("ok", ok).put("id", id)
+        val requestedName = json.optString("name")
+        val channel = withContext(Dispatchers.IO) {
+            IptvApp.get().database.channelDao().getChannelsByIds(listOf(id)).firstOrNull()?.toDomain()
+        }
+        if (channel?.streamUrl != null) {
+            val ok = RemoteControl.play(id, channel.name)
+            return JSONObject().put("ok", ok).put("id", id)
+        }
+
+        // Add-on search/list rows can be metadata-only. Resolve that exact add-on id
+        // instead of asking the player to find a non-playable row in the full TV list.
+        val ref = AddonStreamResolver.parseChannelId(id)
+        if (ref != null) {
+            val app = IptvApp.get()
+            val urls = app.settings.addonUrls.first()
+            val addonBase = urls.getOrNull(ref.sourceIndex).orEmpty()
+            val stream = AddonSearch.resolvePlayable(
+                addonBase = addonBase,
+                type = ref.type.lowercase(),
+                id = ref.metaId,
+                allAddonUrls = urls,
+            )
+            if (stream != null) {
+                val ok = RemoteControl.playAdhoc(
+                    id = id,
+                    url = stream.url,
+                    name = channel?.name ?: requestedName,
+                    headers = stream.headers,
+                    contentType = channel?.type?.name ?: "TV",
+                )
+                return JSONObject().put("ok", ok).put("id", id)
+            }
+        }
+        return JSONObject()
+            .put("ok", false)
+            .put("id", id)
+            .put("error", "The selected channel has no playable stream")
     }
 
     private suspend fun favoriteJson(dao: ChannelDao, app: IptvApp, json: JSONObject): JSONObject {

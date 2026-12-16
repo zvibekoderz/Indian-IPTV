@@ -173,8 +173,8 @@ object RemoteControl {
             runCatching {
                 val intent = android.content.Intent(target, PlayerActivity::class.java)
                     .putExtra(PlayerActivity.EXTRA_CHANNEL_ID, channelId)
-                    // The player needs the zap list as well as the id: with only an id
-                    // it finds nothing to play and finishes straight away.
+                    // Keep the full TV zap list. PlayerActivity validates the requested id
+                    // and only loads this exact row separately if the list does not contain it.
                     .putExtra(PlayerActivity.EXTRA_SCOPE_TYPE, "TV")
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 target.startActivity(intent)
