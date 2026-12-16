@@ -430,6 +430,16 @@ class AddonStreamResolver(private val dao: ChannelDao) {
             return words.take(end).joinToString(" ").lowercase()
         }
 
+        /**
+         * Stable add-on identity using the protocol type, not the UI category.
+         * This keeps CNC "other" titles as OTHER so later stream refreshes do not
+         * accidentally request them as movies.
+         */
+        fun channelId(sourceIndex: Int, protocolType: String, metaId: String): String {
+            val type = protocolType.trim().ifEmpty { "other" }.uppercase()
+            return "addon:$sourceIndex:$type:$metaId"
+        }
+
         /** Parse the stable id produced by [AddonPlaylistRepository]. */
         fun parseChannelId(id: String): ChannelRef? {
             val parts = id.split(':', limit = 4)

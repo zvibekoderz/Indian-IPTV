@@ -71,6 +71,8 @@ class StremioAddon private constructor(private val root: String) {
         val season: Int,
         val episode: Int,
         val released: String?,
+        val thumbnail: String? = null,
+        val overview: String? = null,
     )
 
     class AddonException(message: String) : Exception(message)
@@ -113,21 +115,7 @@ class StremioAddon private constructor(private val root: String) {
     suspend fun episodes(type: String, id: String): List<Episode> {
         val meta = getJson("$root/meta/${path(type)}/${path(id)}.json").optJSONObject("meta")
             ?: return emptyList()
-        val videos = meta.optJSONArray("videos") ?: return emptyList()
-        return (0 until videos.length()).mapNotNull { index ->
-            val obj = videos.optJSONObject(index) ?: return@mapNotNull null
-            val videoId = obj.optString("id").trim()
-            if (videoId.isEmpty()) return@mapNotNull null
-            Episode(
-                id = videoId,
-                title = obj.optString("title").trim()
-                    .ifEmpty { obj.optString("name").trim() }
-                    .ifEmpty { "Episode ${obj.optInt("episode", 0)}" },
-                season = obj.optInt("season", 0),
-                episode = obj.optInt("episode", 0),
-                released = obj.optString("released").trim().ifEmpty { null },
-            )
-        }
+        return parseEpisodes(meta)
     }
 
     private suspend fun getJson(url: String): JSONObject = withContext(Dispatchers.IO) {
@@ -205,6 +193,43 @@ class StremioAddon private constructor(private val root: String) {
                 directUrl = payload?.url,
                 isDrm = payload?.isDrm == true,
             )
+        }
+
+        /**
+         * Reads Stremio meta.videos independently of the title's type label.
+         * CNCVerse Bridge calls both films and series "other"; native EPG schedules
+         * are the exception and must not be presented as series episodes.
+         */
+        internal fun parseEpisodes(meta: JSONObject?): List<Episode> {
+            if (meta == null) return emptyList()
+            if (meta.optJSONObject("behaviorHints")?.optBoolean("hasScheduledVideos") == true) {
+                return emptyList()
+            }
+            val videos = meta.optJSONArray("videos") ?: return emptyList()
+            return (0 until videos.length()).mapNotNull { index ->
+                val obj = videos.optJSONObject(index) ?: return@mapNotNull null
+                val videoId = obj.optString("id").trim()
+                if (videoId.isEmpty()) return@mapNotNull null
+                val episode = obj.optInt("episode", obj.optInt("number", 0))
+                Episode(
+                    id = videoId,
+                    title = obj.optString("title").trim()
+                        .ifEmpty { obj.optString("name").trim() }
+                        .ifEmpty {
+                            if (episode > 0) "Episode $episode" else "Episode ${index + 1}"
+                        },
+                    season = obj.optInt("season", 0),
+                    episode = episode,
+                    released = obj.optString("released").trim()
+                        .ifEmpty { obj.optString("firstAired").trim() }
+                        .ifEmpty { null },
+                    thumbnail = obj.optString("thumbnail").trim()
+                        .takeIf { it.startsWith("http", true) },
+                    overview = obj.optString("overview").trim()
+                        .ifEmpty { obj.optString("description").trim() }
+                        .ifEmpty { null },
+                )
+            }
         }
 
         internal fun parseStreams(json: JSONObject, root: String = ""): List<Stream> =

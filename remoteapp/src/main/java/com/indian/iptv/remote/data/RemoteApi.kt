@@ -36,6 +36,8 @@ data class AddonEpisode(
     val season: Int,
     val episode: Int,
     val released: String?,
+    val thumbnail: String? = null,
+    val overview: String? = null,
 )
 
 /** One playable source for a title, used when no episode metadata exists. */
@@ -205,39 +207,7 @@ class RemoteApi(host: String, private val token: String) {
             "remote/addons/meta",
             mapOf("type" to type, "id" to id, "addon" to addonBase),
         )
-        val array = json.optJSONArray("episodes")
-        val episodes = if (array == null) {
-            emptyList()
-        } else {
-            (0 until array.length()).mapNotNull { i ->
-                val obj = array.optJSONObject(i) ?: return@mapNotNull null
-                AddonEpisode(
-                    id = obj.optString("id"),
-                    title = obj.optString("title"),
-                    season = obj.optInt("season"),
-                    episode = obj.optInt("episode"),
-                    released = obj.optString("released").takeIf { it.isNotBlank() && it != "null" },
-                )
-            }
-        }
-        val sourcesArray = json.optJSONArray("sources")
-        val sources = if (sourcesArray == null) {
-            emptyList()
-        } else {
-            (0 until sourcesArray.length()).mapNotNull { i ->
-                val obj = sourcesArray.optJSONObject(i) ?: return@mapNotNull null
-                val headers = obj.optJSONObject("headers")?.let { h ->
-                    h.keys().asSequence().associateWith { h.optString(it) }
-                } ?: emptyMap()
-                AddonSource(
-                    url = obj.optString("url"),
-                    label = obj.optString("label").ifBlank { "Play" },
-                    isDrm = obj.optBoolean("isDrm"),
-                    headers = headers,
-                )
-            }
-        }
-        return AddonMeta(type, id, addonBase, episodes, sources)
+        return parseAddonMetaJson(json, type, id, addonBase)
     }
 
     /** Plays an add-on title on the TV, resolving its stream there. */
@@ -288,4 +258,48 @@ class RemoteApi(host: String, private val token: String) {
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+/** Kept separate from the network client so the TV response contract is unit-testable. */
+internal fun parseAddonMetaJson(
+    json: JSONObject,
+    type: String,
+    id: String,
+    addonBase: String,
+): AddonMeta {
+    val array = json.optJSONArray("episodes")
+    val episodes = if (array == null) {
+        emptyList()
+    } else {
+        (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            AddonEpisode(
+                id = obj.optString("id"),
+                title = obj.optString("title"),
+                season = obj.optInt("season"),
+                episode = obj.optInt("episode"),
+                released = obj.optString("released").takeIf { it.isNotBlank() && it != "null" },
+                thumbnail = obj.optString("thumbnail").takeIf { it.startsWith("http", true) },
+                overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" },
+            )
+        }
+    }
+    val sourcesArray = json.optJSONArray("sources")
+    val sources = if (sourcesArray == null) {
+        emptyList()
+    } else {
+        (0 until sourcesArray.length()).mapNotNull { i ->
+            val obj = sourcesArray.optJSONObject(i) ?: return@mapNotNull null
+            val headers = obj.optJSONObject("headers")?.let { h ->
+                h.keys().asSequence().associateWith { h.optString(it) }
+            } ?: emptyMap()
+            AddonSource(
+                url = obj.optString("url"),
+                label = obj.optString("label").ifBlank { "Play" },
+                isDrm = obj.optBoolean("isDrm"),
+                headers = headers,
+            )
+        }
+    }
+    return AddonMeta(type, id, addonBase, episodes, sources)
 }

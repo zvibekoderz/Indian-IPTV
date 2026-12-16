@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.util.Log
 import com.indian.iptv.IptvApp
+import com.indian.iptv.data.addon.AddonEpisodeResolver
 import com.indian.iptv.data.addon.StremioAddon
 import com.indian.iptv.data.db.ChannelDao
 import com.indian.iptv.data.db.toDomain
@@ -413,10 +414,10 @@ class RemoteControlServer(
         if (id.isEmpty()) return JSONObject().put("error", "missing id")
         val metaId = id.replace(Regex("^addon:\\d+:[A-Za-z]+:"), "")
         val app = IptvApp.get()
-        val addon = StremioAddon.create(addonBase)
-            ?: app.settings.addonUrls.first().mapNotNull { StremioAddon.create(it) }.firstOrNull()
+        val configured = app.settings.addonUrls.first().mapNotNull { StremioAddon.create(it) }
+        val addon = StremioAddon.create(addonBase) ?: configured.firstOrNull()
             ?: return JSONObject().put("error", "no add-on configured")
-        val episodes = runCatching { addon.episodes(type, metaId) }.getOrDefault(emptyList())
+        val episodes = AddonEpisodeResolver.resolve(configured, addon, type, metaId)
         val array = JSONArray()
         episodes.forEach { ep ->
             array.put(JSONObject()
@@ -424,7 +425,9 @@ class RemoteControlServer(
                 .put("title", ep.title)
                 .put("season", ep.season)
                 .put("episode", ep.episode)
-                .put("released", ep.released),
+                .put("released", ep.released)
+                .put("thumbnail", ep.thumbnail)
+                .put("overview", ep.overview),
             )
         }
         // Not every add-on publishes episode metadata. When there is none, the

@@ -84,12 +84,13 @@ class AddonPlaylistRepository(
                 }
 
                 metas.forEach metas@{ meta ->
-                    val id = "addon:$index:${contentType.name}:${meta.id}"
+                    val protocolType = meta.type.ifBlank { catalog.type }
+                    val id = AddonStreamResolver.channelId(index, protocolType, meta.id)
                     // Import the metadata immediately — a 10k+ live catalogue cannot wait
                     // for thousands of stream probes. The last-known best link (if any) is
                     // reused; otherwise the row is metadata-only until the background
                     // resolver or an on-demand click fills in a verified stream.
-                    val key = AddonStreamCache.key(index, contentType.name, meta.id)
+                    val key = AddonStreamCache.key(index, protocolType, meta.id)
                     val best = AddonStreamCache.get(key)?.firstOrNull { it.url !in dead }
                     channels += Channel(
                         id = id,

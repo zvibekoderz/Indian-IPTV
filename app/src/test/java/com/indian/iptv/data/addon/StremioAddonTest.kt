@@ -61,6 +61,52 @@ class StremioAddonTest {
     }
 
     @Test
+    fun cncOtherTypeKeepsEpisodeMetadata() {
+        val episodes = StremioAddon.parseEpisodes(
+            JSONObject(
+                """{
+                    "id":"cnc:series","type":"other","name":"A series",
+                    "videos":[{
+                        "id":"cnc:episode-1","title":"Pilot","season":1,"episode":1,
+                        "thumbnail":"https://img.example/pilot.jpg","overview":"The first episode"
+                    }]
+                }""".trimIndent(),
+            ),
+        )
+        assertEquals(1, episodes.size)
+        assertEquals("cnc:episode-1", episodes.single().id)
+        assertEquals("https://img.example/pilot.jpg", episodes.single().thumbnail)
+        assertEquals("The first episode", episodes.single().overview)
+    }
+
+    @Test
+    fun scheduledTvVideosAreNotSeriesEpisodes() {
+        val episodes = StremioAddon.parseEpisodes(
+            JSONObject(
+                """{
+                    "id":"channel","type":"tv",
+                    "behaviorHints":{"hasScheduledVideos":true},
+                    "videos":[{"id":"programme","title":"News"}]
+                }""".trimIndent(),
+            ),
+        )
+        assertTrue(episodes.isEmpty())
+    }
+
+    @Test
+    fun channelIdsPreserveTheAddonProtocolType() {
+        val id = AddonStreamResolver.channelId(2, "other", "cnc:episode")
+        assertEquals("addon:2:OTHER:cnc:episode", id)
+        val ref = AddonStreamResolver.parseChannelId(id)!!
+        assertEquals(2, ref.sourceIndex)
+        assertEquals("OTHER", ref.type)
+        assertEquals("cnc:episode", ref.metaId)
+        assertEquals("addon:2:OTHER:cnc:episode", id)
+        assertEquals("addon:0:MOVIE:tt123", AddonStreamResolver.channelId(0, "movie", "tt123"))
+        assertEquals("addon:0:SERIES:tt456", AddonStreamResolver.channelId(0, "series", "tt456"))
+    }
+
+    @Test
     fun parseStreamsKeepsOnlyDirectHttpUrlsAndReadsHeaders() {
         val json = JSONObject(
             """{"streams":[

@@ -31,9 +31,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.foundation.lazy.grid.TvGridCells
 import androidx.tv.foundation.lazy.grid.TvLazyVerticalGrid
 import androidx.tv.foundation.lazy.grid.items
+import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.itemsIndexed as rowItemsIndexed
 import androidx.tv.material3.Button
@@ -50,11 +55,13 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import coil.compose.AsyncImage
 import com.indian.iptv.IptvApp
 import com.indian.iptv.R
 import com.indian.iptv.data.Channel
 import com.indian.iptv.data.ContentType
 import com.indian.iptv.data.addon.AddonCatalogCache
+import com.indian.iptv.data.addon.AddonEpisodeResolver
 import com.indian.iptv.data.addon.AddonStreamCache
 import com.indian.iptv.data.addon.AddonStreamResolver
 import com.indian.iptv.data.addon.ResolvedStream
@@ -91,6 +98,14 @@ private data class CatalogHit(
 private data class ProgressUi(
     val positionMs: Long,
     val fraction: Float,
+)
+
+private data class EpisodePickerModel(
+    val parent: Channel,
+    val meta: StremioAddon.Meta,
+    val sourceIndex: Int,
+    val protocolType: String,
+    val episodes: List<StremioAddon.Episode>,
 )
 
 /** Stremio types are free-form; fold everything the player can handle into our three tabs. */
@@ -183,6 +198,8 @@ fun AddonsScreen(
     var favouritesOnly by remember { mutableStateOf(false) }
     var continueOnly by remember { mutableStateOf(false) }
     var optionsFor by remember { mutableStateOf<Channel?>(null) }
+    var episodePicker by remember { mutableStateOf<EpisodePickerModel?>(null) }
+    var loadingEpisodesFor by remember { mutableStateOf<String?>(null) }
     var optionsStreams by remember { mutableStateOf<List<ResolvedStream>>(emptyList()) }
     var searchHits by remember { mutableStateOf<List<CatalogHit>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
@@ -201,17 +218,19 @@ fun AddonsScreen(
     // Small metadata cache so the continue-watching filter can reconstruct titles that
     // never entered the main channels table (series catalogues, for example).
     val metaCache = remember { mutableMapOf<String, StremioAddon.Meta>() }
+    val episodeCache = remember { mutableMapOf<String, List<StremioAddon.Episode>>() }
 
     fun channelFromMeta(
         index: Int,
         catalog: StremioAddon.Catalog?,
         meta: StremioAddon.Meta,
     ): Channel {
-        val type = contentTypeFor(meta.type.ifEmpty { catalog?.type.orEmpty() })
-        val key = AddonStreamCache.key(index, type.name, meta.id)
+        val protocolType = meta.type.ifEmpty { catalog?.type.orEmpty() }.ifEmpty { "other" }
+        val type = contentTypeFor(protocolType)
+        val key = AddonStreamCache.key(index, protocolType, meta.id)
         val best = AddonStreamCache.best(key)
         return Channel(
-            id = "addon:$index:${type.name}:${meta.id}",
+            id = AddonStreamResolver.channelId(index, protocolType, meta.id),
             name = meta.name,
             logoUrl = meta.poster,
             groupTitle = catalog?.name ?: "Add-ons",
@@ -404,8 +423,8 @@ fun AddonsScreen(
     // and its direct (proxy-free) URL.
     LaunchedEffect(searchHits, localHits) {
         val extra = (searchHits + localHits).mapNotNull { hit ->
-            val type = contentTypeFor(hit.meta.type.ifEmpty { hit.catalog?.type.orEmpty() })
-            "addon:${hit.sourceIndex}:${type.name}:${hit.meta.id}" to hit.meta
+            val protocolType = hit.meta.type.ifEmpty { hit.catalog?.type.orEmpty() }
+            AddonStreamResolver.channelId(hit.sourceIndex, protocolType, hit.meta.id) to hit.meta
         }.toMap()
         if (extra.isNotEmpty()) metaByChannelId = metaByChannelId + extra
     }
@@ -493,8 +512,8 @@ fun AddonsScreen(
         }
     }
 
-    /** OK: resolve if needed, then play the best working link directly. */
-    fun play(channel: Channel) {
+    /** Resolve if needed, then play the best working link directly. */
+    fun playNow(channel: Channel) {
         val key = AddonStreamCache.keyForChannelId(channel.id) ?: return
         val resumeMs = resumeMsFor(channel)
         val cached = AddonStreamCache.best(key)
@@ -512,7 +531,9 @@ fun AddonsScreen(
             }
             val known = metaByChannelId[channel.id]
             val meta = StremioAddon.Meta(
-                id = ref.metaId, type = ref.type.lowercase(), name = channel.name,
+                id = ref.metaId,
+                type = known?.type?.takeIf { it.isNotBlank() } ?: ref.type.lowercase(),
+                name = channel.name,
                 poster = channel.logoUrl, background = null, description = null, releaseInfo = null,
                 posterShape = known?.posterShape,
                 directUrl = known?.directUrl,
@@ -576,6 +597,63 @@ fun AddonsScreen(
         }
     }
 
+    fun openEpisodePicker(channel: Channel, episodes: List<StremioAddon.Episode>) {
+        val ref = AddonStreamResolver.parseChannelId(channel.id) ?: return
+        val known = metaByChannelId[channel.id]
+        val protocolType = known?.type?.takeIf { it.isNotBlank() } ?: ref.type.lowercase()
+        val meta = known ?: StremioAddon.Meta(
+            id = ref.metaId,
+            type = protocolType,
+            name = channel.name,
+            poster = channel.logoUrl,
+        )
+        episodePicker = EpisodePickerModel(
+            parent = channel,
+            meta = meta,
+            sourceIndex = ref.sourceIndex,
+            protocolType = protocolType,
+            episodes = episodes,
+        )
+    }
+
+    /** OK opens episodes when meta.videos exists; otherwise it plays the title itself. */
+    fun play(channel: Channel) {
+        if (channel.type == ContentType.TV) {
+            playNow(channel)
+            return
+        }
+        episodeCache[channel.id]?.takeIf { it.isNotEmpty() }?.let { episodes ->
+            openEpisodePicker(channel, episodes)
+            return
+        }
+        val ref = AddonStreamResolver.parseChannelId(channel.id) ?: return
+        if (loadingEpisodesFor == channel.id) return
+        val known = metaByChannelId[channel.id]
+        val protocolType = known?.type?.takeIf { it.isNotBlank() } ?: ref.type.lowercase()
+        scope.launch {
+            loadingEpisodesFor = channel.id
+            loading = true
+            try {
+                val addon = loadedAddons[ref.sourceIndex] ?: loadedAddons.values.firstOrNull()
+                val episodes = AddonEpisodeResolver.resolve(
+                    addons = loadedAddons.values.toList(),
+                    preferred = addon,
+                    type = protocolType,
+                    id = ref.metaId,
+                )
+                if (episodes.isEmpty()) {
+                    playNow(channel)
+                } else {
+                    episodeCache[channel.id] = episodes
+                    openEpisodePicker(channel, episodes)
+                }
+            } finally {
+                loading = false
+                loadingEpisodesFor = null
+            }
+        }
+    }
+
     fun showOptions(channel: Channel) {
         optionsFor = channel
         optionsStreams = AddonStreamCache.get(AddonStreamCache.keyForChannelId(channel.id).orEmpty()).orEmpty()
@@ -584,7 +662,9 @@ fun AddonsScreen(
             val addon = loadedAddons[ref.sourceIndex] ?: return@launch
             val known = metaByChannelId[channel.id]
             val meta = StremioAddon.Meta(
-                id = ref.metaId, type = ref.type.lowercase(), name = channel.name,
+                id = ref.metaId,
+                type = known?.type?.takeIf { it.isNotBlank() } ?: ref.type.lowercase(),
+                name = channel.name,
                 poster = channel.logoUrl, background = null, description = null, releaseInfo = null,
                 posterShape = known?.posterShape,
                 directUrl = known?.directUrl,
@@ -597,6 +677,7 @@ fun AddonsScreen(
 
     BackHandler {
         when {
+            episodePicker != null -> episodePicker = null
             optionsFor != null -> optionsFor = null
             query.isNotBlank() -> query = ""
             favouritesOnly || continueOnly -> {
@@ -771,6 +852,46 @@ fun AddonsScreen(
             }
         }
 
+        episodePicker?.let { picker ->
+            EpisodePickerOverlay(
+                model = picker,
+                onDismiss = { episodePicker = null },
+                onEpisode = { episode ->
+                    val label = episodeLabel(episode)
+                    val displayName = listOf(picker.parent.name, label, episode.title)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    val episodeId = AddonStreamResolver.channelId(
+                        picker.sourceIndex,
+                        picker.protocolType,
+                        episode.id,
+                    )
+                    val episodeMeta = picker.meta.copy(
+                        id = episode.id,
+                        type = picker.protocolType,
+                        name = displayName,
+                        poster = episode.thumbnail ?: picker.meta.poster,
+                        directUrl = null,
+                        isDrm = false,
+                    )
+                    metaByChannelId = metaByChannelId + (episodeId to episodeMeta)
+                    val episodeChannel = picker.parent.copy(
+                        id = episodeId,
+                        name = displayName,
+                        logoUrl = episode.thumbnail ?: picker.parent.logoUrl,
+                        groupTitle = picker.parent.name,
+                        streamUrl = null,
+                        type = ContentType.SERIES,
+                        userAgent = null,
+                        referrer = null,
+                        headers = emptyMap(),
+                    )
+                    episodePicker = null
+                    playNow(episodeChannel)
+                },
+            )
+        }
+
         optionsFor?.let { channel ->
             Box(
                 modifier = Modifier
@@ -916,6 +1037,212 @@ fun AddonsScreen(
             }
         }
     }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun EpisodePickerOverlay(
+    model: EpisodePickerModel,
+    onDismiss: () -> Unit,
+    onEpisode: (StremioAddon.Episode) -> Unit,
+) {
+    val seasons = remember(model.episodes) { model.episodes.map { it.season }.distinct().sorted() }
+    val defaultSeason = seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull() ?: 1
+    var selectedSeason by remember(model.parent.id) { mutableIntStateOf(defaultSeason) }
+    val visibleEpisodes = remember(model.episodes, selectedSeason) {
+        model.episodes.filter { it.season == selectedSeason }
+            .sortedWith(compareBy<StremioAddon.Episode> { it.episode }.thenBy { it.title })
+    }
+    val firstEpisodeFocus = remember { FocusRequester() }
+    LaunchedEffect(model.parent.id, selectedSeason) {
+        if (visibleEpisodes.isNotEmpty()) firstEpisodeFocus.requestFocus()
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(IptvPalette.BackgroundDeep),
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onDismiss) { Text("Back") }
+                Spacer(Modifier.width(18.dp))
+                Text(
+                    model.parent.name,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        color = IptvPalette.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(18.dp))
+                Text(
+                    "${model.episodes.size} episodes",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = IptvPalette.AccentSoft,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                model.meta.poster?.let { poster ->
+                    AsyncImage(
+                        model = poster,
+                        contentDescription = model.parent.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 86.dp, height = 118.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(IptvPalette.SurfaceElevated),
+                    )
+                    Spacer(Modifier.width(18.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        model.meta.type.uppercase(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = IptvPalette.Accent,
+                    )
+                    model.meta.description?.let { description ->
+                        Text(
+                            description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = IptvPalette.TextSecondary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (seasons.size > 1) {
+                Spacer(Modifier.height(14.dp))
+                TvLazyRow(
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    rowItemsIndexed(seasons) { _, season ->
+                        FilterPill(
+                            if (season == 0) "Specials" else "Season $season",
+                            selectedSeason == season,
+                        ) { selectedSeason = season }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            TvLazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                rowItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { index, episode ->
+                    EpisodeSurface(
+                        episode = episode,
+                        onClick = { onEpisode(episode) },
+                        modifier = if (index == 0) Modifier.focusRequester(firstEpisodeFocus) else Modifier,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun EpisodeSurface(
+    episode: StremioAddon.Episode,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = IptvPalette.SurfaceLift,
+            focusedContainerColor = IptvPalette.AccentDeep,
+            contentColor = IptvPalette.TextPrimary,
+            focusedContentColor = Color.White,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(112.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, shape),
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 146.dp, height = 88.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(IptvPalette.SurfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (episode.thumbnail != null) {
+                    AsyncImage(
+                        model = episode.thumbnail,
+                        contentDescription = episode.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(episodeLabel(episode), color = IptvPalette.AccentSoft)
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    listOf(episodeLabel(episode), episode.title)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · "),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                episode.released?.let { released ->
+                    Text(
+                        released.substringBefore('T'),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IptvPalette.AccentSoft,
+                    )
+                }
+                episode.overview?.let { overview ->
+                    Text(
+                        overview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IptvPalette.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+    }
+}
+
+private fun episodeLabel(episode: StremioAddon.Episode): String = when {
+    episode.season > 0 && episode.episode > 0 ->
+        "S${episode.season.toString().padStart(2, '0')} E${episode.episode.toString().padStart(2, '0')}"
+    episode.season > 0 -> "Season ${episode.season}"
+    episode.episode > 0 && episode.season == 0 -> "Special ${episode.episode}"
+    episode.episode > 0 -> "Episode ${episode.episode}"
+    else -> ""
 }
 
 /** Small cross button that blacklists (or restores) one specific stream link. */

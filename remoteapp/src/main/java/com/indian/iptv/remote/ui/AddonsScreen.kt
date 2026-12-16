@@ -2,15 +2,18 @@ package com.indian.iptv.remote.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -27,6 +30,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -110,7 +115,7 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
                 .getOrNull()
             loadingMeta = false
             when {
-                meta != null && meta.episodes.size > 1 ->
+                meta != null && meta.episodes.isNotEmpty() ->
                     episodePicker = result to meta.episodes
                 // No episode list, but several sources: let the user pick a
                 // quality/provider instead of silently taking the first one.
@@ -277,41 +282,16 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
 
     // A series offers its episodes here; choosing one plays exactly that episode.
     episodePicker?.let { (result, episodes) ->
-        AlertDialog(
-            onDismissRequest = { episodePicker = null },
-            title = { Text(result.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            text = {
-                LazyColumn {
-                    items(episodes, key = { it.id }) { episode ->
-                        TextButton(
-                            onClick = {
-                                val display = buildString {
-                                    append(result.name)
-                                    if (episode.season > 0 || episode.episode > 0) {
-                                        append(" · S${episode.season}E${episode.episode}")
-                                    }
-                                }
-                                episodePicker = null
-                                play(result, episode.id, display)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                buildString {
-                                    if (episode.season > 0 || episode.episode > 0) {
-                                        append("S${episode.season}E${episode.episode} · ")
-                                    }
-                                    append(episode.title)
-                                },
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { episodePicker = null }) { Text("Close") }
+        EpisodePickerDialog(
+            result = result,
+            episodes = episodes,
+            onDismiss = { episodePicker = null },
+            onEpisode = { episode ->
+                val display = listOf(result.name, remoteEpisodeLabel(episode), episode.title)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                episodePicker = null
+                play(result, episode.id, display)
             },
         )
     }
@@ -347,4 +327,124 @@ fun AddonsScreen(api: RemoteApi?, onConnect: () -> Unit) {
             },
         )
     }
+}
+
+@Composable
+private fun EpisodePickerDialog(
+    result: AddonResult,
+    episodes: List<AddonEpisode>,
+    onDismiss: () -> Unit,
+    onEpisode: (AddonEpisode) -> Unit,
+) {
+    val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
+    val defaultSeason = seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull() ?: 1
+    var selectedSeason by remember(result.id) { mutableIntStateOf(defaultSeason) }
+    val visibleEpisodes = remember(episodes, selectedSeason) {
+        episodes.filter { it.season == selectedSeason }
+            .sortedWith(compareBy<AddonEpisode> { it.episode }.thenBy { it.title })
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                result.poster?.let { poster ->
+                    AsyncImage(
+                        model = poster,
+                        contentDescription = result.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 48.dp, height = 68.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                Column {
+                    Text(result.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${episodes.size} episodes",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        },
+        text = {
+            Column {
+                if (seasons.size > 1) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(seasons) { season ->
+                            FilterChip(
+                                selected = selectedSeason == season,
+                                onClick = { selectedSeason = season },
+                                label = { Text(if (season == 0) "Specials" else "Season $season") },
+                            )
+                        }
+                    }
+                }
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(visibleEpisodes, key = { it.id }) { episode ->
+                        TextButton(
+                            onClick = { onEpisode(episode) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val artwork = episode.thumbnail ?: result.poster
+                                if (artwork != null) {
+                                    AsyncImage(
+                                        model = artwork,
+                                        contentDescription = episode.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 96.dp, height = 58.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        listOf(remoteEpisodeLabel(episode), episode.title)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    episode.released?.let { released ->
+                                        Text(
+                                            released.substringBefore('T'),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    episode.overview?.let { overview ->
+                                        Text(
+                                            overview,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+private fun remoteEpisodeLabel(episode: AddonEpisode): String = when {
+    episode.season > 0 && episode.episode > 0 ->
+        "S${episode.season.toString().padStart(2, '0')} E${episode.episode.toString().padStart(2, '0')}"
+    episode.season > 0 -> "Season ${episode.season}"
+    episode.episode > 0 && episode.season == 0 -> "Special ${episode.episode}"
+    episode.episode > 0 -> "Episode ${episode.episode}"
+    else -> ""
 }
