@@ -78,6 +78,13 @@ immersive full-screen playback and a Fit/Fill/Zoom aspect-ratio toggle.
 - **Kids profile** mode — hides adult categories, requires PIN to switch
 - A `default` profile is seeded so single-user setups need no configuration
 
+### Phone remote
+
+- Search and play exact channels, control playback, and browse add-on episodes
+- Open installed TV apps from the phone's **Apps** tab, using only launchable-app visibility queries
+- **Wake TV** sends a Wake-on-LAN magic packet from the phone; the MAC and broadcast address are cached while the TV is online and can also be entered manually. This works only on TVs/networks with Wake-on-LAN support
+- **Screen off** uses Android's force-lock-only device-admin policy after a one-time approval on the TV. It is sleep/screen-off, not a full power shutdown, and is not supported by every Android TV build
+
 ### TMDB enrichment (optional)
 - Posters, overviews, popularity ranking and a "Popular now" rail
 - Hero carousel on the Movies/Series tabs with a muted **trailer autoplaying** in the background

@@ -21,10 +21,25 @@ class RemoteSettings(context: Context) {
             prefs.edit().putString(KEY_TOKEN, value.trim()).apply()
         }
 
+    /** Cached while the TV is online so Wake-on-LAN can work when its server is asleep. */
+    var wakeMacAddress: String
+        get() = prefs.getString(KEY_WAKE_MAC, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_WAKE_MAC, value.trim().uppercase()).apply()
+        }
+
+    var wakeBroadcastAddress: String
+        get() = prefs.getString(KEY_WAKE_BROADCAST, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_WAKE_BROADCAST, value.trim()).apply()
+        }
+
     val isConfigured: Boolean get() = host.isNotBlank() && token.isNotBlank()
 
     companion object {
         private const val KEY_HOST = "tv_host"
         private const val KEY_TOKEN = "tv_token"
+        private const val KEY_WAKE_MAC = "tv_wake_mac"
+        private const val KEY_WAKE_BROADCAST = "tv_wake_broadcast"
     }
 }

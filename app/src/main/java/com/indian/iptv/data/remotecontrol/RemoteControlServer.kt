@@ -117,6 +117,11 @@ class RemoteControlServer(
             val dao = app.database.channelDao()
             val response = when {
                 method == "GET" && path == "remote/status" -> statusJson(app)
+                method == "GET" && path == "remote/apps" -> appsJson()
+                method == "POST" && path == "remote/apps/launch" -> launchAppJson(json)
+                method == "GET" && path == "remote/power" -> powerJson()
+                method == "POST" && path == "remote/power/admin" -> powerAdminJson()
+                method == "POST" && path == "remote/power/off" -> powerOffJson()
                 method == "GET" && path == "remote/channels" ->
                     channelsJson(dao, query["q"].orEmpty(), query["limit"]?.toIntOrNull() ?: 60)
                 method == "GET" && path == "remote/favorites" -> favoritesJson(dao, app)
@@ -140,6 +145,59 @@ class RemoteControlServer(
             }
             out.respond(200, response)
         }
+    }
+
+    private fun appsJson(): JSONObject {
+        val apps = installedApps(context)
+        val array = JSONArray()
+        apps.forEach { app ->
+            array.put(JSONObject()
+                .put("packageName", app.packageName)
+                .put("activityName", app.activityName)
+                .put("label", app.label),
+            )
+        }
+        return JSONObject().put("count", apps.size).put("apps", array)
+    }
+
+    private fun launchAppJson(json: JSONObject): JSONObject {
+        val packageName = json.optString("packageName").trim()
+        if (packageName.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "missing packageName")
+        }
+        val ok = launchInstalledApp(RemoteControl.activity ?: context, packageName)
+        return JSONObject()
+            .put("ok", ok)
+            .put("packageName", packageName)
+            .put("error", if (ok) JSONObject.NULL else "App is not installed or cannot be launched")
+    }
+
+    private fun powerJson(): JSONObject {
+        val wake = RemotePower.wakeDetails()
+        return JSONObject()
+            .put("adminActive", RemotePower.isAdminActive(context))
+            .put("wakeMacAddress", wake.macAddress)
+            .put("wakeBroadcastAddress", wake.broadcastAddress)
+    }
+
+    private fun powerAdminJson(): JSONObject {
+        if (RemotePower.isAdminActive(context)) {
+            return JSONObject().put("ok", true).put("alreadyActive", true)
+        }
+        val ok = RemotePower.requestAdmin(RemoteControl.activity ?: context)
+        return JSONObject()
+            .put("ok", ok)
+            .put("error", if (ok) JSONObject.NULL else "Device-admin setup is not supported on this TV")
+    }
+
+    private fun powerOffJson(): JSONObject {
+        if (!RemotePower.isAdminActive(context)) {
+            return JSONObject()
+                .put("ok", false)
+                .put("adminRequired", true)
+                .put("error", "Activate screen-off permission on the TV first")
+        }
+        return JSONObject().put("ok", RemotePower.lockNow(context))
     }
 
     private fun statusJson(app: IptvApp): JSONObject = JSONObject()

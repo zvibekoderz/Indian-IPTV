@@ -116,6 +116,10 @@ fun ConnectScreen(settings: RemoteSettings, onConnected: (String, String) -> Uni
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
+                    if (settings.host.trim() != host.trim()) {
+                        settings.wakeMacAddress = ""
+                        settings.wakeBroadcastAddress = ""
+                    }
                     settings.host = host
                     settings.token = token
                     busy = true

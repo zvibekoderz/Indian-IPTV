@@ -13,6 +13,18 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <!-- Only launchable apps are queried for the phone's app-switching screen. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".IptvApp"
         android:allowBackup="false"
@@ -43,6 +55,20 @@
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.Iptv.Player" />
+
+        <!-- Optional, user-approved screen-off support for the phone remote. -->
+        <receiver
+            android:name=".data.remotecontrol.IptvDeviceAdminReceiver"
+            android:description="@string/device_admin_description"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_policies" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
 
         <!--
             Best-effort CNCVerse Bridge auto-launch after boot. Bridge's own licence

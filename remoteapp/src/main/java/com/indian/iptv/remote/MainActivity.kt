@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.indian.iptv.remote.data.RemoteApi
 import com.indian.iptv.remote.data.RemoteSettings
 import com.indian.iptv.remote.ui.AddonsScreen
+import com.indian.iptv.remote.ui.AppsScreen
 import com.indian.iptv.remote.ui.ChannelsScreen
 import com.indian.iptv.remote.ui.ConnectScreen
 import com.indian.iptv.remote.ui.RemoteScreen
@@ -33,8 +35,8 @@ import com.indian.iptv.remote.ui.TvSettingsScreen
 /**
  * Phone remote for the Android TV app.
  *
- * Three tabs: the remote itself, the TV's channel list, and the connection
- * settings. The Connect tab is shown first until a TV has been entered.
+ * Remote controls, channels, installed apps, add-ons and settings.
+ * The Connect tab is shown first until a TV has been entered.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,7 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab { Remote, Channels, Addons, TvSettings, Connect }
+private enum class Tab { Remote, Channels, Apps, Addons, TvSettings, Connect }
 
 @Composable
 private fun RemoteRoot() {
@@ -63,8 +65,9 @@ private fun RemoteRoot() {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (tab) {
-                Tab.Remote -> RemoteScreen(api = api, onConnect = { tab = Tab.Connect })
+                Tab.Remote -> RemoteScreen(api = api, settings = settings, onConnect = { tab = Tab.Connect })
                 Tab.Channels -> ChannelsScreen(api = api, onConnect = { tab = Tab.Connect })
+                Tab.Apps -> AppsScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.Addons -> AddonsScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.TvSettings -> TvSettingsScreen(api = api, onConnect = { tab = Tab.Connect })
                 Tab.Connect -> ConnectScreen(
@@ -89,6 +92,12 @@ private fun RemoteRoot() {
                 onClick = { tab = Tab.Channels },
                 icon = { Icon(Icons.Filled.List, contentDescription = null) },
                 label = { Text("Channels") },
+            )
+            NavigationBarItem(
+                selected = tab == Tab.Apps,
+                onClick = { tab = Tab.Apps },
+                icon = { Icon(Icons.Filled.Apps, contentDescription = null) },
+                label = { Text("Apps") },
             )
             NavigationBarItem(
                 selected = tab == Tab.Addons,

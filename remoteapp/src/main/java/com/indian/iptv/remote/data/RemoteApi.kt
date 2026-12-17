@@ -65,6 +65,20 @@ data class NowPlaying(
     val state: String,
 )
 
+/** One installed app that the TV can open for the phone. */
+data class RemoteApp(
+    val packageName: String,
+    val activityName: String,
+    val label: String,
+)
+
+/** TV power setup and the network details cached for phone-side Wake-on-LAN. */
+data class PowerInfo(
+    val adminActive: Boolean,
+    val wakeMacAddress: String?,
+    val wakeBroadcastAddress: String?,
+)
+
 /**
  * Client for the remote-control server built into the Android TV app.
  *
@@ -254,6 +268,41 @@ class RemoteApi(host: String, private val token: String) {
         post("remote/volume", JSONObject().put("direction", direction)).optBoolean("ok")
 
     suspend fun home(): Boolean = post("remote/home", JSONObject()).optBoolean("ok")
+
+    /** Installed launchable apps on the TV. */
+    suspend fun apps(): List<RemoteApp> {
+        val json = get("remote/apps")
+        val array = json.optJSONArray("apps") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            val packageName = obj.optString("packageName").trim()
+            val activityName = obj.optString("activityName").trim()
+            if (packageName.isEmpty() || activityName.isEmpty()) return@mapNotNull null
+            RemoteApp(
+                packageName = packageName,
+                activityName = activityName,
+                label = obj.optString("label").trim().ifEmpty { packageName },
+            )
+        }
+    }
+
+    suspend fun launchApp(packageName: String): Boolean =
+        post("remote/apps/launch", JSONObject().put("packageName", packageName)).optBoolean("ok")
+
+    suspend fun powerInfo(): PowerInfo {
+        val json = get("remote/power")
+        return PowerInfo(
+            adminActive = json.optBoolean("adminActive"),
+            wakeMacAddress = json.optString("wakeMacAddress")
+                .takeIf { it.isNotBlank() && it != "null" },
+            wakeBroadcastAddress = json.optString("wakeBroadcastAddress")
+                .takeIf { it.isNotBlank() && it != "null" },
+        )
+    }
+
+    suspend fun requestDeviceAdmin(): Boolean = post("remote/power/admin", JSONObject()).optBoolean("ok")
+
+    suspend fun screenOff(): Boolean = post("remote/power/off", JSONObject()).optBoolean("ok")
 
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
