@@ -166,6 +166,10 @@ class PlayerActivity : ComponentActivity() {
     /** How often an expired mirror cookie may be refreshed for the current channel. */
     private var streamxRefreshCount = 0
 
+    /** One recovery attempt per channel, used only after a real decoder failure. */
+    private var useSoftwareDecoder = false
+    private var softwareDecodeAttemptedFor: String? = null
+
     private var channelsLoaded = false
     private var pendingResumeMs = 0L
     private var loadJob: Job? = null
@@ -468,8 +472,14 @@ class PlayerActivity : ComponentActivity() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .setUsage(C.USAGE_MEDIA)
             .build()
-        val renderersFactory = DefaultRenderersFactory(this)
-            .setEnableDecoderFallback(true)
+        val renderersFactory = if (useSoftwareDecoder) {
+            Log.i(TAG, "Using software audio/video decoders for recovery playback")
+            DefaultRenderersFactory(this)
+                .setMediaCodecSelector(PlaybackRecovery.softwareMediaCodecSelector)
+                .setEnableDecoderFallback(true)
+        } else {
+            DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        }
         // Extractors factory with ALL the TS flags that matter for IPTV:
         //  - ENABLE_HDMV_DTS_AUDIO_STREAMS: treats stream_type 0x82/0x85/0x86 as DTS (many
         //    Xtream VOD MKV-over-TS streams use these).
@@ -619,6 +629,26 @@ class PlayerActivity : ComponentActivity() {
                         seekToDefaultPosition()
                         prepare()
                     }
+                    return
+                }
+                // Hardware decoders can report a format as supported and still fail
+                // once frames arrive. Try software decoding once before treating the
+                // stream itself as broken or blacklisting an add-on URL.
+                if (
+                    channel != null &&
+                    PlaybackRecovery.isDecoderFailure(code) &&
+                    softwareDecodeAttemptedFor != channel.id
+                ) {
+                    softwareDecodeAttemptedFor = channel.id
+                    useSoftwareDecoder = true
+                    errorOverlay = null
+                    Log.w(TAG, "Decoder failed (${error.errorCodeName}); retrying with software decoders")
+                    val resumeMs = player?.currentPosition ?: 0L
+                    playerViewRef?.player = null
+                    runCatching { player?.stop() }
+                    runCatching { player?.release() }
+                    player = null
+                    initPlayer(resumeMs)
                     return
                 }
                 // Read the server's answer before deciding anything: a 4xx/5xx is a
@@ -792,6 +822,8 @@ class PlayerActivity : ComponentActivity() {
                             )
                         isParserFailure ->
                             "This format is not supported by this player."
+                        PlaybackRecovery.isDecoderFailure(code) ->
+                            "This TV couldn't decode the video. Try another source or the Next button."
                         code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                             code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
                             PlaybackErrors.TIMEOUT_MESSAGE
@@ -938,6 +970,10 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         saveCurrentProgress()
+        if (playingChannel?.id != channel.id) {
+            softwareDecodeAttemptedFor = null
+            useSoftwareDecoder = false
+        }
         playingChannel?.let { if (it.id != channel.id && !Catchup.isCatchupId(it.id)) previousChannel = it }
         playingChannel = channel
         // Let the phone remote show what is on the TV right now.
